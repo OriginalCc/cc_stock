@@ -2540,3 +2540,25 @@ Work Log:
 - 涉及文件：scripts/strategy-optimizer.ts（新增）、src/app/api/stock/limit-up-pullback/
   route.ts、src/components/limit-up-pullback-screener.tsx、data/strategy-best.json
   （新增入库）、worklog.md
+
+## Task 63: 「荐」推荐原理说明区（页面底部）
+- 用户诉求：把推荐的原理写到底部。
+- 新增 RecommendPrincipleSection（limit-up-pullback-screener.tsx 内，amber 边框 Card +
+  Collapsible 默认展开，可折叠），渲染在共性归纳（page footer）之后=页面最底部、
+  粘性页脚之上；data-testid=recommend-principle / recommend-principle-trigger。
+- 内容五段（把 Task 60/61/62 的方法论完整翻译成用户可读语言）：
+  - ① 推荐链路（四步）：候选池 → 热点预测快照（动态注入当前 Top5+快照日期）→
+    双因子打分 → 池内前 10 且 ≥9 分=「荐」
+  - ② 概念分 0-10：主/次概念命中分值、模糊折扣 0.6（词根同族举例）、同主题 +1、
+    依据（命中跑赢 2~3pct，11-30 实测 +8.31% vs +5.42%）
+  - ③ 形态分 0-11：回撤位置/止跌企稳/缩量回踩+放量回升/涨停时效/介入区各分值
+  - ④ 最大赢面回测：方法（9 类入场×诚实过滤网格、n≥5、隔日基线与事后过滤不参评）
+    + 动态注入 strategy meta 当前结论（入场方式×过滤、样本/胜率/均涨/中位、生成日/
+    收益截至）+ 结构性结论（不追涨、等深回踩/缩量企稳）；无落盘时显示复跑提示
+  - ⑤ 边界与免责：相对排序非收益保证、小样本过拟合/右删失/轻度前视、封板买不进、
+    每周滚动复跑
+- 浏览器实测（密码 888888）：桌面渲染完整（动态结论「缩量日收盘×命中预测热点→
+  样本11 胜率91% 均涨+5.4% 中位+7.2%」正确注入）；折叠/展开交互正常；位于共性
+  归纳之后、粘性页脚之上；390px 无溢出；console 0 错误；lint 通过
+- 未推送（按惯例等用户明确指令）。
+- 涉及文件：src/components/limit-up-pullback-screener.tsx、worklog.md

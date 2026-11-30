@@ -2054,6 +2054,82 @@ function RecommendBadge({ stock, strategy }: { stock: PullbackStock; strategy?: 
   );
 }
 
+// ── 推荐原理说明（页面底部，Task 63）：「荐」打分模型 + 最大赢面回测方法论 ──
+
+function RecommendPrincipleSection({ meta }: { meta?: PullbackResult["recommendMeta"] }) {
+  const [open, setOpen] = useState(true);
+  const strategy = meta?.strategy;
+  const topConcepts = meta?.topConcepts ?? [];
+  return (
+    <Card className="border-amber-500/30 shadow-sm" data-testid="recommend-principle">
+      <Collapsible open={open} onOpenChange={setOpen}>
+        <CollapsibleTrigger asChild>
+          <button
+            className="w-full flex items-center justify-between py-3 px-4 hover:bg-muted/30 rounded-t-lg transition-colors"
+            data-testid="recommend-principle-trigger"
+            aria-expanded={open}
+          >
+            <div className="flex items-center gap-2">
+              <Lightbulb className="w-4 h-4 text-amber-500 shrink-0" />
+              <span
+                className="inline-flex items-center justify-center h-[16px] min-w-[16px] px-0.5 rounded bg-amber-500 text-white text-[10px] font-bold leading-none"
+                aria-hidden
+              >荐</span>
+              <span className="text-xs font-semibold text-foreground">推荐原理——「荐」标记与最大赢面策略是怎么算出来的</span>
+            </div>
+            {open
+              ? <ChevronUp className="w-3.5 h-3.5 text-muted-foreground" />
+              : <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />}
+          </button>
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <CardContent className="pt-0 px-4 pb-4">
+            <div className="space-y-3 text-[11px] text-muted-foreground leading-relaxed border-t border-border/40 pt-3">
+              <div className="space-y-1">
+                <div className="font-semibold text-foreground">① 推荐链路（四步）</div>
+                <p>
+                  涨停回踩候选池（近半月涨停后回落、回吐 ≥30% 起涨点涨幅）→ 热点概念预测快照（榜单动量信号输出未来 1-3 天主线 Top10{topConcepts.length > 0 && <>，当前：{topConcepts.slice(0, 5).join("/")}{meta?.from ? `，快照 ${meta.from}` : ""}</>}）→ 个股双因子打分（概念契合 × 买点形态）→ 池内总分前 10 且 ≥9 分 = 标「荐」。
+                </p>
+              </div>
+              <div className="space-y-1">
+                <div className="font-semibold text-foreground">② 概念分 0-10（热点契合度）</div>
+                <p>
+                  主概念命中预测榜前 5 名 +5 / 第 6-10 名 +3.5（模糊匹配按 0.6 折扣：双向包含与分词词根同族，如「华为概念」↔「华为欧拉」「5G」↔「F5G」）；次概念每命中 +2 / +1.2，合计上限 +4；同主题 ≥2 个命中再 +1。依据：历史实测命中预测热点的成分股均涨跑赢未命中约 2~3 个百分点（2026-11-30 实测 +8.31% vs +5.42%）。
+                </p>
+              </div>
+              <div className="space-y-1">
+                <div className="font-semibold text-foreground">③ 回踩形态分 0-11（买点质量）</div>
+                <p>
+                  回撤位置（距涨停价 10~28% 健康区 +2.5，28~35% 偏深 +1.5，低于 10% 高位强势 +1）／止跌企稳（末日收涨 +1.5、低点抬高 +1）／缩量回踩+放量回升 +2.5（今日量 ≥1.2×5 日均量，且回踩段均量低于涨停日量 60%）／涨停时效（≤8 日 +2，≤12 日 +1.2）／当日涨幅 0~6% 介入区 +1.5（追高偏贵减半）。
+                </p>
+              </div>
+              <div className="space-y-1">
+                <div className="font-semibold text-foreground">④ 最大赢面回测（每周复跑 scripts/strategy-optimizer.ts 滚动更新）</div>
+                <p>
+                  方法：对候选池模拟 9 类入场（涨停日追入／涨停次日／回踩≥10/15/20/25% 首触日／缩量日／止跌企稳日／隔日基线）× 诚实过滤网格（命中预测热点 × 距涨停天数 × 入场日涨幅），只用历史 K 线、收益截至最新 K 线；样本 n≥5 才入选，隔日基线与含事后信息的过滤不参评——避免把终点日情绪或未来信息当成规律。
+                </p>
+                {strategy ? (
+                  <p>
+                    当前回测结论（{strategy.generatedOn} 生成，收益截至 {strategy.asOf}）：<b className="text-foreground">{strategy.entryLabel}</b> × {strategy.filterLabel} → 样本 {strategy.stats.n}，胜率 {(strategy.stats.winRate * 100).toFixed(0)}%，均涨 +{strategy.stats.avgReturn.toFixed(1)}%，中位 +{strategy.stats.medianReturn.toFixed(1)}%。结构性结论：候选池口径下追涨停必亏（池构造保证回踩，追高必然吃回撤）——第一原则是「不追涨、等深回踩／缩量企稳再介入」；「荐」徽章 tooltip 会按此给出逐股买点提示。
+                  </p>
+                ) : (
+                  <p>当前暂无回测落盘（复跑优化脚本后，此处显示最新最大赢面组合与胜率）。</p>
+                )}
+              </div>
+              <div className="space-y-1">
+                <div className="font-semibold text-foreground">⑤ 边界与免责</div>
+                <p>
+                  「荐」= 候选池内的相对排序（概念契合 × 买点质量），非收益保证；回测为单期横截面小样本，存在过拟合、右删失与轻度前视（命中热点用今日快照作常驻属性代理）；涨停日封板实盘可能无法成交；策略参数每周滚动复跑验证。股市有风险，本工具仅作研究参考。
+                </p>
+              </div>
+            </div>
+          </CardContent>
+        </CollapsibleContent>
+      </Collapsible>
+    </Card>
+  );
+}
+
 // ── Expanded Row Detail ────────────────────────────────
 
 function ExpandedRowDetail({ stock, signal, basisDate, sectorStat }: { stock: PullbackStock; signal: StockSignal; basisDate?: string; sectorStat?: SectorStat }) {
@@ -4424,6 +4500,9 @@ export const LimitUpPullbackScreener = React.memo(function LimitUpPullbackScreen
       {result && result.success && (result.stocks?.length ?? 0) >= 5 && (
         <PullbackCommonality stocks={result.stocks} timestamp={result.timestamp} resolveSignal={resolveSignal} basisDate={premarket?.basisDate} />
       )}
+
+      {/* ── 推荐原理（页面最底部，Task 63）：「荐」打分模型 + 最大赢面回测方法论 ── */}
+      <RecommendPrincipleSection meta={result?.recommendMeta} />
 
       {/* Custom scrollbar styles */}
       <style dangerouslySetInnerHTML={{ __html: `
