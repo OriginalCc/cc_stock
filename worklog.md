@@ -2451,3 +2451,44 @@ Work Log:
     非收益保证
 - 下次东财恢复后跑一次脚本即可自动覆盖快照为实时预测（设计意图）。
 - 涉及文件：scripts/hot-concept-forecast.ts、worklog.md
+
+## Task 61: 「荐」字标记——个股上涨概率打分上线到界面
+- 用户诉求：上涨概率大的股票在代码那里标记一个「荐」字，一眼看出哪只几率大。
+- 架构：打分逻辑从脚本抽成共享库，脚本/API/前端三方共用同一套规则。
+  - 新增 src/lib/concept-forecast.ts：榜单信号模型（buildLog/signalOf/score/labelOf/
+    reasonOf，从脚本搬迁）+ buildForecast（Top10 预测 + 主题展望）+ 预测快照读写
+    （loadForecastSnapshot/saveForecastSnapshot/snapshotFresh，路径 .cache/
+    hot-concept-forecast-snapshot.json，脚本与 route 共用）
+  - 新增 src/lib/stock-recommend-score.ts：双因子打分引擎（matchWeight 三层匹配：
+    精确/双向包含/分词词根重叠 + conceptScoreOf 0-10 + patternScoreOf 0-11 +
+    scoreStocks 批量打分排名 + isRecommended）
+  - scripts/hot-concept-forecast.ts 重构为 import 共享库（A/B/C 分析输出不变，
+    本日实测东财已恢复 → 完整模式跑通并自动刷新快照到 11-30：华为昇腾 9.0/
+    高带宽内存 8.8/华为欧拉 8.3/光刻机 7.9 延续主线）
+  - hot-concepts route：GET 成功路径（perDay≥4 且非降级）节流刷新预测快照
+    （5 分钟一次，buildForecast + saveForecastSnapshot）——前端面板轮询即自动
+    维护快照，不依赖手动跑脚本；降级路径不写（数据过时）
+  - limit-up-pullback route：Step 5.5 读快照（snapshotFresh 时效 7 天）→
+    scoreStocks 全池打分 → stocks[].recommendScore/recommended + 顶层
+    recommendMeta{from/dataWindow/topConcepts/recommendedCount}；无快照/失败只
+    影响荐标记不影响主流程；随 10 分钟结果缓存
+  - 荐规则：候选池内总分排名前 10 且总分 ≥ 9（★★★）——相对排名+绝对底线双闸门
+- 前端 limit-up-pullback-screener.tsx：
+  - RecommendBadge 组件（amber 实底「荐」字 16px 徽章 + tooltip：评级分数/池内名次/
+    概念分形态分/命中热点映射/免责说明）；表格视图名称列 + 卡片视图名称行两处渲染，
+    表格推荐列还显示总分数字
+  - SortField 新增 recommendScore（SORT_FIELDS 同步 + 排序 comparator 回退 0），
+    「推荐」列头可排序（信号列后）；默认排序仍为 signalScore 不变
+  - 「荐」说明行（列表上方）：当前视图 N 只获荐（随筛选实时变化）+ 全池计数 +
+    预测热点前 4 + 快照日期 + 免责
+- 浏览器实测（盘中，快照 11-30）：推荐列排序 11.3→8.9 降序正确；永新光学荐 11.3
+  （主概念精确命中光刻机 +5）tooltip 完整（★★★ 11.3 分·池内第 2 名·命中：光刻机）；
+  卡片视图 8 个荐徽章；联合化学（13.2）/永新盘中封板时段被默认「今日涨幅≤10%」
+  筛选自动排除——今日已涨停=不在回踩买点，行为正确；390px 无溢出；控制台 0 错误
+- 边界说明：荐 = 全量候选池口径（含今日涨停股）；前端默认筛选（今日涨幅≤10% 等）
+  会隐藏部分荐股属预期（涨停股无回踩买点），说明行用「当前视图 N 只」实时口径避免
+  数字对不上
+- 涉及文件：src/lib/concept-forecast.ts（新增）、src/lib/stock-recommend-score.ts
+  （新增）、scripts/hot-concept-forecast.ts（重构）、src/app/api/stock/hot-concepts/
+  route.ts、src/app/api/stock/limit-up-pullback/route.ts、
+  src/components/limit-up-pullback-screener.tsx、worklog.md

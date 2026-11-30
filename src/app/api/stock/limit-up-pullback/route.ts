@@ -10,6 +10,8 @@ import {
   type KLineDay,
   type PoolCandidate,
 } from "@/lib/pullback-pipeline";
+import { loadForecastSnapshot, snapshotFresh, type ForecastSnapshot } from "@/lib/concept-forecast";
+import { scoreStocks, isRecommended, type RecommendScore } from "@/lib/stock-recommend-score";
 
 export const dynamic = "force-dynamic";
 
@@ -39,6 +41,12 @@ interface PullbackResult {
   timestamp: string;
   cached?: boolean;
   error?: string;
+  recommendMeta?: {        // 「荐」标记依据（预测热点快照，Task 61）
+    from: string;          // 快照生成日（=数据窗口末交易日）
+    dataWindow: string;    // 快照数据窗口说明
+    topConcepts: string[]; // 预测热点 Top10 名称
+    recommendedCount: number;
+  };
 }
 
 interface PullbackStock {
@@ -69,6 +77,9 @@ interface PullbackStock {
   concept?: string;         // 最贴切概念（slist 概念族，动量最强，= concepts[0]）
   concepts?: string[];      // 最贴切概念前 3（按今日板块涨幅降序，风格标签已剔除）
   preTrend?: number;        // 涨停前均线结构：2=MA5>MA10>MA20 多头 1=MA10>MA20 0=其他（Task 40）
+  // 个股上涨概率打分（Task 61「荐」标记）：概念命中预测热点 × 回踩形态双因子
+  recommendScore?: RecommendScore;
+  recommended?: boolean;   // 候选池内 Top10 且总分≥9 → 「荐」
 }
 
 // ── Main handler ──────────────────────────────────────
@@ -341,6 +352,34 @@ export async function GET(request: NextRequest) {
     // Step 5: Sort by approachPct descending (most pullback first)
     pullbackStocks.sort((a, b) => b.approachPct - a.approachPct);
 
+    // Step 5.5: 个股上涨概率打分（Task 61「荐」标记）
+    // 数据源：预测热点快照（hot-concepts API 成功路径/脚本自动维护，限流降级日回退）；
+    // 时效：generatedOn 距今 > 7 天视为过期（轮动市隔周热点可能完全换血）；
+    // 失败/无快照只影响「荐」标记，不影响选股主流程。
+    let recommendMeta: PullbackResult["recommendMeta"];
+    try {
+      const snap = loadForecastSnapshot();
+      if (snap && snapshotFresh(snap)) {
+        const scored = scoreStocks(pullbackStocks, snap.topConcepts);
+        let recCount = 0;
+        for (const r of scored) {
+          const target = r.input as PullbackStock;
+          const rec = isRecommended(r.score);
+          if (rec) recCount++;
+          target.recommendScore = r.score;
+          target.recommended = rec;
+        }
+        recommendMeta = {
+          from: snap.generatedOn,
+          dataWindow: snap.dataWindow,
+          topConcepts: snap.topConcepts.map(c => c.name),
+          recommendedCount: recCount,
+        };
+      }
+    } catch (e) {
+      console.error("recommend scoring failed:", e);
+    }
+
     const result: PullbackResult = {
       success: true,
       date: getTodayKey(),
@@ -350,6 +389,7 @@ export async function GET(request: NextRequest) {
         totalPullback: pullbackStocks.length,
       },
       timestamp: new Date().toISOString(),
+      recommendMeta,
     };
 
     // 行情富化率 < 70%（含完全失败）→ 只短缓存 60s，

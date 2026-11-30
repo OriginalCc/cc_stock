@@ -79,6 +79,7 @@ import { PullbackCommonality } from "@/components/pullback-commonality";
 import { HotConceptsPanel } from "@/components/hot-concepts-panel";
 import { extractConceptTokens } from "@/lib/concept-tokens";
 import { classifyConcept, getConceptCategory } from "@/lib/concept-categories";
+import { type RecommendScore } from "@/lib/stock-recommend-score";
 import {
   buildExt,
   buildSectorStats,
@@ -125,6 +126,9 @@ interface PullbackStock {
   concept?: string;  // 最贴切概念（= concepts[0]）
   concepts?: string[]; // 最贴切概念前 6（今日板块涨幅降序）
   preTrend?: number; // 涨停前均线结构：2=多头排列 1=中期向上 0=超跌反抽（Task 40）
+  // 个股上涨概率打分（Task 61「荐」标记）：概念命中预测热点 × 回踩形态双因子
+  recommendScore?: RecommendScore;
+  recommended?: boolean; // 候选池内 Top10 且总分≥9 → 「荐」
 }
 
 interface PullbackResult {
@@ -138,6 +142,12 @@ interface PullbackResult {
   timestamp: string;
   cached?: boolean;
   error?: string;
+  recommendMeta?: {       // 「荐」标记依据（预测热点快照，Task 61）
+    from: string;         // 快照生成日
+    dataWindow: string;
+    topConcepts: string[];
+    recommendedCount: number;
+  };
 }
 
 // ── 盘前研判快照（服务端预计算，T-1 收盘口径） ──────────
@@ -213,7 +223,8 @@ type SortField =
   | "riskScore"
   | "qualityScore"
   | "signalScore"
-  | "limitUpStreak";
+  | "limitUpStreak"
+  | "recommendScore"; // Task 61：上涨概率总分（无打分数据时回退 0，荐股自然沉底）
 
 type SortOrder = "asc" | "desc";
 
@@ -240,7 +251,7 @@ const UI_STATE_KEY = "limit-up-pullback-screener-ui-state";
 const SORT_FIELDS: readonly string[] = [
   "approachPct", "daysSinceLimitUp", "marketCap", "turnover", "volumeRatio",
   "pullbackPct", "maxPullbackPct", "currentChangePct", "limitUpPct",
-  "currentPrice", "limitUpClose", "preLimitUpClose", "riskScore", "qualityScore", "signalScore", "limitUpStreak",
+  "currentPrice", "limitUpClose", "preLimitUpClose", "riskScore", "qualityScore", "signalScore", "limitUpStreak", "recommendScore",
 ];
 
 /** Read the persisted UI-state JSON blob (accordion opens, sort, toggles). */
@@ -1975,6 +1986,34 @@ function LimitUpStreakBadge({ kline, limitUpDate }: { kline: KLineDay[]; limitUp
   );
 }
 
+// ── 「荐」徽章（Task 61）：个股上涨概率打分达标的标记 ─────────
+// 规则同后端：候选池内总分排名前 10 且总分 ≥ 9（概念命中预测热点 × 回踩形态）
+
+function RecommendBadge({ stock }: { stock: PullbackStock }) {
+  const rs = stock.recommendScore;
+  if (!stock.recommended || !rs) return null;
+  return (
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span
+            className="shrink-0 inline-flex items-center justify-center h-[16px] min-w-[16px] px-0.5 rounded bg-amber-500 text-white text-[10px] font-bold leading-none cursor-default"
+            aria-label="上涨概率推荐"
+          >荐</span>
+        </TooltipTrigger>
+        <TooltipContent side="top" className="text-xs max-w-[300px]">
+          <div className="font-semibold">上涨概率推荐 · {rs.grade} {rs.total.toFixed(1)} 分（池内第 {rs.rank} 名）</div>
+          <div>概念信号 {rs.conceptScore.toFixed(1)} / 回踩形态 {rs.patternScore.toFixed(1)}</div>
+          {rs.hits.length > 0 && <div>命中热点：{[...new Set(rs.hits)].join(" / ")}</div>}
+          <div className="text-[10px] opacity-80 mt-1">
+            概念命中预测热点（服务端快照）× 回踩形态双因子，候选池内相对排序，非收益保证
+          </div>
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  );
+}
+
 // ── Expanded Row Detail ────────────────────────────────
 
 function ExpandedRowDetail({ stock, signal, basisDate, sectorStat }: { stock: PullbackStock; signal: StockSignal; basisDate?: string; sectorStat?: SectorStat }) {
@@ -2337,18 +2376,21 @@ function StockCardViewItem({
               </Badge>
               <SignalBadge signal={signal} />
             </div>
-            <TooltipProvider>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span className="text-xs font-medium truncate max-w-[140px]">
-                    {stock.name}
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent side="top" className="text-xs">
-                  {stock.name} ({stock.symbol})
-                </TooltipContent>
-              </Tooltip>
-            </TooltipProvider>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <TooltipProvider>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span className="text-xs font-medium truncate max-w-[140px]">
+                      {stock.name}
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent side="top" className="text-xs">
+                    {stock.name} ({stock.symbol})
+                  </TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+              <RecommendBadge stock={stock} />
+            </div>
           </div>
           <button
             onClick={(e) => {
@@ -3113,6 +3155,8 @@ export const LimitUpPullbackScreener = React.memo(function LimitUpPullbackScreen
         ? resolveSignal(a).score
         : sortField === "limitUpStreak"
         ? calcLimitUpStreak(a.klineSummary, a.limitUpDate)
+        : sortField === "recommendScore"
+        ? a.recommendScore?.total ?? 0
         : a[sortField];
       const bVal = sortField === "riskScore"
         ? calcRiskScore(b)
@@ -3122,6 +3166,8 @@ export const LimitUpPullbackScreener = React.memo(function LimitUpPullbackScreen
         ? resolveSignal(b).score
         : sortField === "limitUpStreak"
         ? calcLimitUpStreak(b.klineSummary, b.limitUpDate)
+        : sortField === "recommendScore"
+        ? b.recommendScore?.total ?? 0
         : b[sortField];
       if (sortOrder === "desc") return (bVal as number) - (aVal as number);
       return (aVal as number) - (bVal as number);
@@ -3783,6 +3829,20 @@ export const LimitUpPullbackScreener = React.memo(function LimitUpPullbackScreen
         )}
       </div>
 
+      {/* ── 「荐」标记说明行（Task 61：个股上涨概率打分依据，来自预测热点快照） ── */}
+      {result?.recommendMeta && displayedStocks.some(s => s.recommended) && (
+        <div className="flex items-center gap-2 flex-wrap text-[11px] text-muted-foreground px-1">
+          <span
+            className="inline-flex items-center justify-center h-[16px] min-w-[16px] px-0.5 rounded bg-amber-500 text-white text-[10px] font-bold leading-none"
+            aria-hidden
+          >荐</span>
+          <span>
+            当前视图 <span className="font-mono font-semibold text-foreground">{displayedStocks.filter(s => s.recommended).length}</span> 只获「荐」标记
+            （全池 {result.recommendMeta.recommendedCount} 只 · 概念命中预测热点「{result.recommendMeta.topConcepts.slice(0, 4).join("/")}」× 回踩形态双因子 · 快照 {result.recommendMeta.from} · 点「推荐」列头可按总分排序 · 相对排序非收益保证）
+          </span>
+        </div>
+      )}
+
       {/* ── Stock Table / Card View ─────────────────── */}
       {result && displayedStocks.length > 0 ? (
         view === "table" ? (
@@ -3802,6 +3862,7 @@ export const LimitUpPullbackScreener = React.memo(function LimitUpPullbackScreen
                         代码 / 名称
                       </TableHead>
                       <SortableHead label="信号" field="signalScore" current={sortField} order={sortOrder} onSort={handleSort} className="w-[70px]" align="right" />
+                      <SortableHead label="推荐" field="recommendScore" current={sortField} order={sortOrder} onSort={handleSort} className="w-[56px]" align="right" />
                       <SortableHead label="距涨停" field="daysSinceLimitUp" current={sortField} order={sortOrder} onSort={handleSort} className="w-[56px]" align="right" />
                       <TableHead className="text-[11px] font-medium w-[80px]">涨停日</TableHead>
                       <SortableHead label="连板" field="limitUpStreak" current={sortField} order={sortOrder} onSort={handleSort} className="w-[52px]" align="right" />
@@ -3885,6 +3946,16 @@ export const LimitUpPullbackScreener = React.memo(function LimitUpPullbackScreen
                             <TableCell className="py-2 text-right">
                               <div className="flex justify-end">
                                 <SignalBadge signal={signal} basisDate={premarket?.basisDate} />
+                              </div>
+                            </TableCell>
+
+                            {/* 推荐 - 上涨概率「荐」徽章（Task 61，点击表头可按总分排序） */}
+                            <TableCell className="py-2 text-right">
+                              <div className="flex justify-end items-center gap-1">
+                                <RecommendBadge stock={stock} />
+                                {stock.recommendScore && (
+                                  <span className="text-[10px] font-mono text-muted-foreground">{stock.recommendScore.total.toFixed(1)}</span>
+                                )}
                               </div>
                             </TableCell>
 

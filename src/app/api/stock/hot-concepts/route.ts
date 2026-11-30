@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { STYLE_TAG_RE } from "@/lib/pullback-pipeline";
 import { emRawJson } from "@/lib/em-raw-client";
+import { buildForecast, saveForecastSnapshot } from "@/lib/concept-forecast";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -83,6 +84,10 @@ let diskLoaded = false;
 let lastDiskSave = 0;
 let respCache: { data: HotConceptsResponse; ts: number } | null = null;
 const RESP_TTL = 60 * 1000;
+// 预测快照节流刷新（Task 61）：榜单数据成功时重建「未来 1-3 天热点预测」快照，
+// 供 limit-up-pullback 打分（「荐」标记）与降级日回退使用；5 分钟最多写盘一次
+let lastForecastSave = 0;
+const FORECAST_SAVE_INTERVAL = 5 * 60 * 1000;
 
 const warmup = { running: false };
 
@@ -507,6 +512,23 @@ export async function GET(request: NextRequest) {
 
     const data = buildResponse(list, daysBackReq);
     if (data.meta.complete) respCache = { data, ts: Date.now() };
+    // 预测快照节流刷新：榜单足够长（≥4 日）即可构建 Top10 预测；降级路径不写（数据过时）
+    if (data.perDay.length >= 4 && Date.now() - lastForecastSave > FORECAST_SAVE_INTERVAL) {
+      lastForecastSave = Date.now();
+      try {
+        const fc = buildForecast(data.perDay, data.frequency);
+        const lastDay = data.days[data.days.length - 1] ?? beijingToday();
+        saveForecastSnapshot({
+          generatedOn: lastDay,
+          note: "全窗口动量信号预测（hot-concepts API 成功路径自动保存）",
+          dataWindow: `${data.days[0]} ~ ${lastDay}（${data.days.length} 个交易日）`,
+          topConcepts: fc.topConcepts,
+          themes: fc.themes,
+        });
+      } catch (e) {
+        console.error("forecast snapshot refresh failed:", e);
+      }
+    }
     return NextResponse.json(data, {
       headers: { "Cache-Control": "public, max-age=30, s-maxage=30" },
     });
