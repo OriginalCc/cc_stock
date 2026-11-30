@@ -131,6 +131,17 @@ interface PullbackStock {
   recommended?: boolean; // 候选池内 Top10 且总分≥9 → 「荐」
 }
 
+/** 最大赢面策略元数据（scripts/strategy-optimizer.ts 网格优选落盘，Task 62） */
+interface RecommendStrategyMeta {
+  entry: string;          // 入场方式 key（dip20/shrink/...，用于逐股买点提示）
+  entryLabel: string;     // 入场方式文案
+  filterLabel: string;    // 过滤条件文案
+  generatedOn: string;    // 回测生成日
+  asOf: string;           // 收益衡量终点（最新K线日期）
+  stats: { n: number; winRate: number; avgReturn: number; medianReturn: number };
+  note: string;
+}
+
 interface PullbackResult {
   success: boolean;
   date: string;
@@ -147,6 +158,7 @@ interface PullbackResult {
     dataWindow: string;
     topConcepts: string[];
     recommendedCount: number;
+    strategy?: RecommendStrategyMeta; // 最大赢面回测（Task 62，strategy-optimizer.ts 产出）
   };
 }
 
@@ -1989,9 +2001,31 @@ function LimitUpStreakBadge({ kline, limitUpDate }: { kline: KLineDay[]; limitUp
 // ── 「荐」徽章（Task 61）：个股上涨概率打分达标的标记 ─────────
 // 规则同后端：候选池内总分排名前 10 且总分 ≥ 9（概念命中预测热点 × 回踩形态）
 
-function RecommendBadge({ stock }: { stock: PullbackStock }) {
+/** 最大赢面回测的逐股入场提示（Task 62）：按回测优选入场方式给出当前股票所处位置 */
+function entryAdviceText(stock: PullbackStock, entry?: string): string | null {
+  if (!entry) return null;
+  if (entry.startsWith("dip")) {
+    const x = Number(entry.slice(3));
+    if (Number.isFinite(x) && x > 0) {
+      return stock.pullbackPct >= x
+        ? `当前回踩 ${stock.pullbackPct.toFixed(0)}% 已达买点深度，关注企稳信号`
+        : `当前回踩 ${stock.pullbackPct.toFixed(0)}%，距 ${x}% 买点深度还差约 ${(x - stock.pullbackPct).toFixed(0)} 个点`;
+    }
+  }
+  const MAP: Record<string, string> = {
+    shrink: "等回踩段缩量日（量≤涨停日55%）收盘介入",
+    stab: "等止跌企稳日（首根收涨且低点抬高）收盘介入",
+    next1: "涨停次日收盘介入",
+    yesterday: "入池次日收盘介入",
+    limitup: "涨停日收盘追入（封板可能买不进）",
+  };
+  return MAP[entry] ?? null;
+}
+
+function RecommendBadge({ stock, strategy }: { stock: PullbackStock; strategy?: RecommendStrategyMeta }) {
   const rs = stock.recommendScore;
   if (!stock.recommended || !rs) return null;
+  const advice = strategy ? entryAdviceText(stock, strategy.entry) : null;
   return (
     <TooltipProvider>
       <Tooltip>
@@ -2005,6 +2039,12 @@ function RecommendBadge({ stock }: { stock: PullbackStock }) {
           <div className="font-semibold">上涨概率推荐 · {rs.grade} {rs.total.toFixed(1)} 分（池内第 {rs.rank} 名）</div>
           <div>概念信号 {rs.conceptScore.toFixed(1)} / 回踩形态 {rs.patternScore.toFixed(1)}</div>
           {rs.hits.length > 0 && <div>命中热点：{[...new Set(rs.hits)].join(" / ")}</div>}
+          {strategy && (
+            <div className="mt-1 text-[10px]">
+              回测优选入场：{strategy.entryLabel}（n={strategy.stats.n} · 胜率 {(strategy.stats.winRate * 100).toFixed(0)}% · 均涨 +{strategy.stats.avgReturn.toFixed(1)}%）
+              {advice && <div>· {advice}</div>}
+            </div>
+          )}
           <div className="text-[10px] opacity-80 mt-1">
             概念命中预测热点（服务端快照）× 回踩形态双因子，候选池内相对排序，非收益保证
           </div>
@@ -2348,12 +2388,14 @@ function StockCardViewItem({
   onToggleFavorite,
   onSelectStock,
   signal,
+  strategy,
 }: {
   stock: PullbackStock;
   isFavorite: boolean;
   onToggleFavorite: (symbol: string) => void;
   onSelectStock?: (symbol: string) => void;
   signal: StockSignal;
+  strategy?: RecommendStrategyMeta; // Task 62：最大赢面回测（tooltip 入场提示）
 }) {
   const approachStyle = getApproachStyle(stock.approachPct);
   const riskScore = calcRiskScore(stock);
@@ -2389,7 +2431,7 @@ function StockCardViewItem({
                   </TooltipContent>
                 </Tooltip>
               </TooltipProvider>
-              <RecommendBadge stock={stock} />
+              <RecommendBadge stock={stock} strategy={strategy} />
             </div>
           </div>
           <button
@@ -3843,6 +3885,19 @@ export const LimitUpPullbackScreener = React.memo(function LimitUpPullbackScreen
         </div>
       )}
 
+      {/* ── 最大赢面回测说明行（Task 62：strategy-optimizer.ts 网格优选，脚本每周复跑滚动更新） ── */}
+      {result?.recommendMeta?.strategy && displayedStocks.some(s => s.recommended) && (
+        <div className="flex items-center gap-2 flex-wrap text-[11px] text-muted-foreground px-1" data-testid="recommend-strategy-line">
+          <Target className="w-3 h-3 text-amber-500 shrink-0" />
+          <span>
+            最大赢面回测（{result.recommendMeta.strategy.generatedOn} 生成，收益截至 {result.recommendMeta.strategy.asOf}）：
+            <span className="font-semibold text-foreground">{result.recommendMeta.strategy.entryLabel}</span>
+            ×{result.recommendMeta.strategy.filterLabel} → 样本 {result.recommendMeta.strategy.stats.n} · 胜率 {(result.recommendMeta.strategy.stats.winRate * 100).toFixed(0)}% · 均涨 <span className="font-mono font-semibold text-amber-600 dark:text-amber-400">+{result.recommendMeta.strategy.stats.avgReturn.toFixed(1)}%</span>
+            （荐徽章 tooltip 含逐股买点提示 · 单期小样本回测，历史对照非收益保证）
+          </span>
+        </div>
+      )}
+
       {/* ── Stock Table / Card View ─────────────────── */}
       {result && displayedStocks.length > 0 ? (
         view === "table" ? (
@@ -3952,7 +4007,7 @@ export const LimitUpPullbackScreener = React.memo(function LimitUpPullbackScreen
                             {/* 推荐 - 上涨概率「荐」徽章（Task 61，点击表头可按总分排序） */}
                             <TableCell className="py-2 text-right">
                               <div className="flex justify-end items-center gap-1">
-                                <RecommendBadge stock={stock} />
+                                <RecommendBadge stock={stock} strategy={result?.recommendMeta?.strategy} />
                                 {stock.recommendScore && (
                                   <span className="text-[10px] font-mono text-muted-foreground">{stock.recommendScore.total.toFixed(1)}</span>
                                 )}
@@ -4167,6 +4222,7 @@ export const LimitUpPullbackScreener = React.memo(function LimitUpPullbackScreen
                 onToggleFavorite={handleToggleFavorite}
                 onSelectStock={onSelectStock}
                 signal={resolveSignal(stock)}
+                strategy={result?.recommendMeta?.strategy}
               />
             ))}
           </div>

@@ -2492,3 +2492,51 @@ Work Log:
   （新增）、scripts/hot-concept-forecast.ts（重构）、src/app/api/stock/hot-concepts/
   route.ts、src/app/api/stock/limit-up-pullback/route.ts、
   src/components/limit-up-pullback-screener.tsx、worklog.md
+
+## Task 62: 最大赢面策略回测优化（入场方式×过滤条件网格搜索）
+- 用户诉求：继续帮我优化算法，根据数据，帮我计算出最大赢面的方法。并推送github。
+- 新增 scripts/strategy-optimizer.ts（复跑：bun run scripts/strategy-optimizer.ts，
+  BASE_URL 可覆盖）：回答「涨停回踩候选池语境下，哪种入场方式×哪些过滤条件的区间
+  收益胜率/期望最高」。
+  - 入场模拟（只用 klineSummary 历史 K 线，无未来信息）9 类：涨停日收盘追入/涨停
+    次日/回踩≥10/15/20/25% 首触日/缩量日（量≤涨停日55%）/止跌企稳日（首根收涨且
+    低点抬高）/昨日收盘（隔日基线）；收益终点=最新一根 K 线（右删失，K线口径滞后
+    实时一天，如实展示「收益截至」）
+  - 过滤网格分两层（方法论核心——避免把事后信息当策略优势）：
+    - 诚实过滤（入场时点可知/近似可知，参与评选）：命中预测热点（概念标签≈常驻
+      属性，今日快照作代理，轻度前视已披露）× 入场距涨停≤3/5/∞日 × 入场日涨
+      0~6%/不限
+    - 今日口径过滤（含事后信息：今日打分天然与今日涨跌相关，历史胜率必然偏高）：
+      池内Top10/形态分≥6/组合 → 只作打分方向参考（†标注），不参与评选
+  - 隔日基线（yesterday）不参评：持有期≈1日且终点即最新K线前一日，其 91% 胜率
+    ≈终点日全池普涨的贝塔，非可复制策略优势（保留在基线表作对照）
+  - n≥5 才入选（防单股巧合刷胜率）；打分模型排序力检验：总分四分位 + Spearman
+  - 双落盘：.cache/strategy-best.json（运行时）+ data/strategy-best.json（入库兜底，
+    容器重启丢失 .cache 后 route 仍可读——Task 59 缓存丢失教训的推广）
+- 实测结论（2026-11-30，候选池 93 只 → 589 条入场样本，收益截至 11-27）：
+  - 结构性结论：候选池口径下追涨停必亏——涨停日收盘追入全池均 -12.6%、胜率 0%
+    （池构造保证回踩，追高必然吃回撤）；涨停次日 -9.2%/胜率 20%。最大赢面的第一
+    原则=「不追涨、等深回踩」
+  - 最大胜率：缩量日收盘×命中预测热点 n=11 胜率 91% 均 +5.4% 中位 +7.2%
+  - 最大期望：回踩≥20%首触日×命中预测热点 n=10 胜率 90% 均 +8.4% 最差仅 -1.4%
+    （vs 回踩20%全池 77%/+5.0% → 热点过滤增益约 13pct 胜率/+3.4pct 均涨）
+  - 打分模型排序力诚实检验：追涨语境（涨停次日入场）ρ=-0.01 无排序力；回踩语境
+    （dip15）ρ=0.16 弱正相关，Q4 低分尾部 46%/-3.2% 明显最差 → 总分价值主要在
+    剔除低分尾部与回踩语境下的相对排序（与 Task 61「相对排序非收益保证」一致）
+- route（limit-up-pullback）：loadStrategyBest() 读 .cache 优先/data 兜底（chosen
+  扁平结构 n/winRate/avgReturn/medianReturn），generatedOn>7 天过期不展示；
+  recommendMeta.strategy 附带（无快照/无落盘时不展示，不影响选股主流程）
+- 前端 limit-up-pullback-screener.tsx：
+  - RecommendStrategyMeta 类型 + RecommendBadge 增 strategy prop：tooltip 新增
+    「回测优选入场」（入场方式+n/胜率/均涨）+ entryAdviceText 逐股买点提示
+    （dipX：当前回踩深度 vs 买点深度差值；shrink/stab 等给出等待条件文案）
+  - 表格推荐列 + 卡片名称行两处徽章均传 strategy；新增「最大赢面回测」说明行
+    （Target 图标 amber，生成日/收益终点/入场方式×过滤/样本/胜率/均涨 + 免责，
+    data-testid=recommend-strategy-line）
+- 浏览器实测（密码 888888）：策略行渲染完整；tooltip 含回测优选入场+逐股提示
+  （华数传媒：命中热点 华为→华为欧拉 + 等回踩段缩量日介入）；推荐列降序荐股置顶
+  （华数传媒 11.4/永新光学 11.3/东方嘉盛 10.9/东方中科 10.1/顺钠·动力源 9.7）；
+  卡片视图徽章+策略行正常；390px 无溢出（scrollW=390）；console 0 错误
+- 涉及文件：scripts/strategy-optimizer.ts（新增）、src/app/api/stock/limit-up-pullback/
+  route.ts、src/components/limit-up-pullback-screener.tsx、data/strategy-best.json
+  （新增入库）、worklog.md

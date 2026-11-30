@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import fs from "node:fs";
+import path from "node:path";
 import {
   fetchTradeDates,
   fetchZTPool,
@@ -46,7 +48,61 @@ interface PullbackResult {
     dataWindow: string;    // 快照数据窗口说明
     topConcepts: string[]; // 预测热点 Top10 名称
     recommendedCount: number;
+    strategy?: RecommendStrategyMeta; // 最大赢面回测（Task 62，strategy-optimizer.ts 产出）
   };
+}
+
+/** 最大赢面策略元数据（scripts/strategy-optimizer.ts 网格优选落盘，Task 62） */
+export interface RecommendStrategyMeta {
+  entry: string;           // 入场方式 key（dip20/shrink/...，前端据此给出逐股买点提示）
+  entryLabel: string;      // 入场方式文案
+  filterLabel: string;     // 过滤条件文案
+  generatedOn: string;     // 回测生成日
+  asOf: string;            // 收益衡量终点（最新K线日期，K线口径滞后实时一天）
+  stats: {
+    n: number;
+    winRate: number;       // 0-1
+    avgReturn: number;     // %
+    medianReturn: number;  // %
+  };
+  note: string;
+}
+
+/** 读最大赢面策略落盘（.cache 运行时优先，data/ 入库兜底——容器重启后仍可用）；
+ *  generatedOn 距今 > 7 天视为过期（回测口径随池轮动，陈旧参数不再展示） */
+function loadStrategyBest(): RecommendStrategyMeta | null {
+  for (const p of [
+    path.join(process.cwd(), ".cache", "strategy-best.json"),
+    path.join(process.cwd(), "data", "strategy-best.json"),
+  ]) {
+    try {
+      if (!fs.existsSync(p)) continue;
+      const j = JSON.parse(fs.readFileSync(p, "utf8")) as {
+        generatedOn?: string; asOf?: string; note?: string;
+        chosen?: { entry: string; entryLabel: string; filterLabel: string; n: number; winRate: number; avgReturn: number; medianReturn: number };
+      };
+      if (!j?.chosen || typeof j.chosen.winRate !== "number" || !j.generatedOn) continue;
+      const gen = new Date(`${j.generatedOn}T12:00:00+08:00`).getTime();
+      if (!Number.isFinite(gen) || (Date.now() - gen) / 86_400_000 > 7) continue;
+      return {
+        entry: j.chosen.entry,
+        entryLabel: j.chosen.entryLabel,
+        filterLabel: j.chosen.filterLabel,
+        generatedOn: j.generatedOn,
+        asOf: j.asOf ?? "",
+        stats: {
+          n: j.chosen.n ?? 0,
+          winRate: j.chosen.winRate,
+          avgReturn: j.chosen.avgReturn,
+          medianReturn: j.chosen.medianReturn,
+        },
+        note: j.note ?? "",
+      };
+    } catch {
+      // 单文件损坏不影响另一个路径的尝试
+    }
+  }
+  return null;
 }
 
 interface PullbackStock {
@@ -375,6 +431,9 @@ export async function GET(request: NextRequest) {
           topConcepts: snap.topConcepts.map(c => c.name),
           recommendedCount: recCount,
         };
+        // Task 62：最大赢面回测元数据（脚本落盘，.cache 优先 / data 兜底，7 天时效）
+        const sb = loadStrategyBest();
+        if (sb) recommendMeta.strategy = sb;
       }
     } catch (e) {
       console.error("recommend scoring failed:", e);
