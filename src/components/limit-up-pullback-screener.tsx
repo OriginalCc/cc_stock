@@ -142,6 +142,27 @@ interface RecommendStrategyMeta {
   note: string;
 }
 
+/** 打分模型校准元数据（scripts/score-calibrate.ts 网格寻优落盘，Task 64） */
+interface RecommendCalibrationMeta {
+  generatedOn: string;   // 校准运行日
+  asOf: string;          // 收益衡量终点
+  adopted: boolean;      // 是否采用校准权重（三条判据全过才 true）
+  changedFactors: { factor: string; label: string; to: number }[]; // 被调权重因子
+  defaultRhoDip: number | null;  // 默认权重回踩语境 Spearman
+  bestRhoDip: number | null;     // 校准后回踩语境 Spearman
+  defaultListAvgDipRet: number;  // 默认荐名单回踩均涨
+  bestListAvgDipRet: number;     // 校准后荐名单回踩均涨
+  dipRows: number;       // 回踩语境样本数
+  ablation: {            // 子项消融摘要（前端动态渲染发现）
+    factor: string; label: string;
+    rhoDip: number | null;       // 回踩语境 Spearman
+    avgRetNonzero: number;       // 有信号组均涨
+    avgRetZero: number;          // 无信号组均涨
+    nNonzero: number; nZero: number;
+  }[];
+  note: string;
+}
+
 interface PullbackResult {
   success: boolean;
   date: string;
@@ -159,6 +180,7 @@ interface PullbackResult {
     topConcepts: string[];
     recommendedCount: number;
     strategy?: RecommendStrategyMeta; // 最大赢面回测（Task 62，strategy-optimizer.ts 产出）
+    calibration?: RecommendCalibrationMeta; // 打分模型校准（Task 64，score-calibrate.ts 产出）
   };
 }
 
@@ -2059,7 +2081,18 @@ function RecommendBadge({ stock, strategy }: { stock: PullbackStock; strategy?: 
 function RecommendPrincipleSection({ meta }: { meta?: PullbackResult["recommendMeta"] }) {
   const [open, setOpen] = useState(true);
   const strategy = meta?.strategy;
+  const calibration = meta?.calibration;
   const topConcepts = meta?.topConcepts ?? [];
+  const fmtRho = (v: number | null | undefined) => (typeof v === "number" && Number.isFinite(v) ? v.toFixed(2) : "--");
+  const fmtPct1 = (v: number) => (Number.isFinite(v) ? `${v >= 0 ? "+" : ""}${v.toFixed(1)}%` : "--");
+  // 消融发现动态渲染：按回踩 ρ 降序取有区分度的因子（rhoDip 非空且样本组非空）
+  const ablFacts = (calibration?.ablation ?? [])
+    .filter(a => typeof a.rhoDip === "number")
+    .sort((a, b) => (b.rhoDip ?? -9) - (a.rhoDip ?? -9));
+  const ablStrong = ablFacts.filter(a => (a.rhoDip ?? 0) >= 0.15 && a.nNonzero > 0)
+    .slice(0, 2)
+    .map(a => `${a.label}（ρ=${fmtRho(a.rhoDip)}${a.nZero > 0 ? `，有信号组 ${fmtPct1(a.avgRetNonzero)} vs 无信号 ${fmtPct1(a.avgRetZero)}` : ""}）`);
+  const ablNegative = ablFacts.filter(a => (a.rhoDip ?? 0) < -0.1);
   return (
     <Card className="border-amber-500/30 shadow-sm" data-testid="recommend-principle">
       <Collapsible open={open} onOpenChange={setOpen}>
@@ -2100,7 +2133,7 @@ function RecommendPrincipleSection({ meta }: { meta?: PullbackResult["recommendM
               <div className="space-y-1">
                 <div className="font-semibold text-foreground">③ 回踩形态分 0-11（买点质量）</div>
                 <p>
-                  回撤位置（距涨停价 10~28% 健康区 +2.5，28~35% 偏深 +1.5，低于 10% 高位强势 +1）／止跌企稳（末日收涨 +1.5、低点抬高 +1）／缩量回踩+放量回升 +2.5（今日量 ≥1.2×5 日均量，且回踩段均量低于涨停日量 60%）／涨停时效（≤8 日 +2，≤12 日 +1.2）／当日涨幅 0~6% 介入区 +1.5（追高偏贵减半）。
+                  回撤位置（距涨停价 10~28% 健康区 +2.5，28~35% 偏深 +1.5，低于 10% 高位强势 +1）／止跌企稳（末日收涨 +1.5、低点抬高 +1）／缩量回踩+放量回升 +2.5（今日量 ≥1.2×5 日均量，且回踩段均量低于涨停日量 60%）／涨停时效（≤8 日 +2，≤12 日 +1.2）／当日涨幅 0~6% 介入区 +1.5（追高偏贵减半）。以上为默认基线权重；实际打分权重已按回测数据校准（见⑤）。
                 </p>
               </div>
               <div className="space-y-1">
@@ -2117,7 +2150,23 @@ function RecommendPrincipleSection({ meta }: { meta?: PullbackResult["recommendM
                 )}
               </div>
               <div className="space-y-1">
-                <div className="font-semibold text-foreground">⑤ 边界与免责</div>
+                <div className="font-semibold text-foreground">⑤ 打分权重校准（每周复跑 scripts/score-calibrate.ts 滚动更新，Task 64）</div>
+                <p>
+                  方法：对候选池入场模拟样本做子项消融（每个打分子项的原始分 vs 回踩区间收益的 Spearman 秩相关 + 有/无信号组均涨差），再在因子乘数网格（0.5/1.5/2，最多 3 个因子偏离）中寻找「回踩语境总分↔收益秩相关最大化」的校准权重；追涨语境（涨停次日）作 holdout 对照，荐名单回踩收益作质量验收。
+                </p>
+                {calibration && calibration.adopted ? (
+                  <p>
+                    当前校准（{calibration.generatedOn} 校准，收益截至 {calibration.asOf}，回踩样本 {calibration.dipRows} 条）：已采用权重 <b className="text-foreground">{calibration.changedFactors.map(c => `${c.label}×${c.to}`).join("、") || "默认"}</b>；排序力（回踩语境 Spearman ρ）{fmtRho(calibration.defaultRhoDip)} → <b className="text-foreground">{fmtRho(calibration.bestRhoDip)}</b>，校准后「荐」名单回踩均涨 {fmtPct1(calibration.bestListAvgDipRet)}（默认口径 {fmtPct1(calibration.defaultListAvgDipRet)}）。消融发现：{ablStrong.length > 0 && <>最强因子为{ablStrong.join("、")}
+                    {ablNegative.length > 0 && <>；{ablNegative.map(a => `${a.label}档位贡献为负（ρ=${fmtRho(a.rhoDip)}，高分档反而收益更差——与④深回踩结论互证）`).join("；")}</>}，均已在校准权重中体现</>}{ablStrong.length === 0 && ablNegative.length === 0 && "本批次因子区分度有限（小样本），权重维持默认"}。
+                  </p>
+                ) : calibration && !calibration.adopted ? (
+                  <p>最近一次校准（{calibration.generatedOn}）未同时满足采用判据（ρ 提升≥0.10 + holdout 不恶化 + 名单收益不降）——诚实保留默认权重，消融数据继续累积观察。</p>
+                ) : (
+                  <p>当前暂无校准落盘（复跑校准脚本后，此处显示最新权重调整与排序力提升）。</p>
+                )}
+              </div>
+              <div className="space-y-1">
+                <div className="font-semibold text-foreground">⑥ 边界与免责</div>
                 <p>
                   「荐」= 候选池内的相对排序（概念契合 × 买点质量），非收益保证；回测为单期横截面小样本，存在过拟合、右删失与轻度前视（命中热点用今日快照作常驻属性代理）；涨停日封板实盘可能无法成交；策略参数每周滚动复跑验证。股市有风险，本工具仅作研究参考。
                 </p>

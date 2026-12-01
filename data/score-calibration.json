@@ -1,0 +1,133 @@
+{
+ "generatedOn": "2026-12-01",
+ "asOf": "2026-11-30",
+ "poolDate": "2026-12-01",
+ "sampleStocks": 44,
+ "sampleRows": 323,
+ "dipRows": 124,
+ "ablation": [
+  {
+   "factor": "main",
+   "label": "主概念命中",
+   "rhoDip": 0.09,
+   "rhoNext1": -0.01,
+   "avgRetNonzero": 12.182215172076454,
+   "avgRetZero": 5.484772687616845,
+   "nNonzero": 4,
+   "nZero": 120
+  },
+  {
+   "factor": "sub",
+   "label": "次概念命中",
+   "rhoDip": 0.15,
+   "rhoNext1": 0.04,
+   "avgRetNonzero": 14.423353209390852,
+   "avgRetZero": 4.679261184506718,
+   "nNonzero": 13,
+   "nZero": 111
+  },
+  {
+   "factor": "theme",
+   "label": "同主题聚集",
+   "rhoDip": 0.09,
+   "rhoNext1": -0.01,
+   "avgRetNonzero": null,
+   "avgRetZero": 5.700819219373603,
+   "nNonzero": 0,
+   "nZero": 124
+  },
+  {
+   "factor": "pullback",
+   "label": "回撤位置",
+   "rhoDip": -0.28,
+   "rhoNext1": -0.34,
+   "avgRetNonzero": 5.700819219373603,
+   "avgRetZero": null,
+   "nNonzero": 124,
+   "nZero": 0
+  },
+  {
+   "factor": "stab",
+   "label": "止跌企稳",
+   "rhoDip": 0.09,
+   "rhoNext1": -0.01,
+   "avgRetNonzero": 5.700819219373603,
+   "avgRetZero": null,
+   "nNonzero": 124,
+   "nZero": 0
+  },
+  {
+   "factor": "volume",
+   "label": "量能结构",
+   "rhoDip": 0.27,
+   "rhoNext1": 0.15,
+   "avgRetNonzero": 13.23431752287452,
+   "avgRetZero": 2.9688912631589837,
+   "nNonzero": 33,
+   "nZero": 91
+  },
+  {
+   "factor": "recency",
+   "label": "涨停时效",
+   "rhoDip": 0.19,
+   "rhoNext1": 0.38,
+   "avgRetNonzero": 5.700819219373603,
+   "avgRetZero": null,
+   "nNonzero": 124,
+   "nZero": 0
+  },
+  {
+   "factor": "entry",
+   "label": "当日介入区",
+   "rhoDip": 0,
+   "rhoNext1": -0.05,
+   "avgRetNonzero": 5.700819219373603,
+   "avgRetZero": null,
+   "nNonzero": 124,
+   "nZero": 0
+  }
+ ],
+ "default": {
+  "rhoDip": 0.08635719905586153,
+  "rhoNext1": -0.009020436927413672,
+  "listAvgDipRet": 10.145571964634671,
+  "listN": 2
+ },
+ "best": {
+  "multipliers": {
+   "main": 1,
+   "sub": 1,
+   "theme": 1,
+   "pullback": 0.5,
+   "stab": 1,
+   "volume": 2,
+   "recency": 2,
+   "entry": 1
+  },
+  "scale": 0.866,
+  "rhoDip": 0.32258693941778127,
+  "rhoNext1": 0.4193093727977449,
+  "listAvgDipRet": 14.072788534089641,
+  "listN": 2,
+  "listJaccard": 0.33,
+  "changed": [
+   {
+    "factor": "pullback",
+    "from": 1,
+    "to": 0.5
+   },
+   {
+    "factor": "volume",
+    "from": 1,
+    "to": 2
+   },
+   {
+    "factor": "recency",
+    "from": 1,
+    "to": 2
+   }
+  ]
+ },
+ "adopted": true,
+ "note": "网格寻优（乘数 0.5/1.5/2，≤3 因子偏离，scale 满分重标定回 21 刻度）；采用判据：回踩 ρ 提升≥0.1 + 追涨 holdout 不恶化 + 荐名单回踩收益不降。收益=入场价→最新K线（右删失）；单期横截面+同股多入场点非独立+小样本过拟合风险，每周复跑滚动验证；历史对照参考而非收益保证。"
+}

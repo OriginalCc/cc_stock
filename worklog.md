@@ -2562,3 +2562,59 @@ Work Log:
   归纳之后、粘性页脚之上；390px 无溢出；console 0 错误；lint 通过
 - 未推送（按惯例等用户明确指令）。
 - 涉及文件：src/components/limit-up-pullback-screener.tsx、worklog.md
+
+## Task 64: 打分模型数据驱动校准（消融实验 + 权重网格寻优）
+- 用户诉求：继续帮我优化程序（延续 Task 62「根据数据计算最大赢面」的算法优化线）。
+- 动机：Task 62 排序力检验暴露总分排序力弱（dip15 ρ=0.16，2026-12-01 批次甚至
+  ρ=-0.06）——手工权重需要用回测数据校准。
+- 打分引擎参数化重构（src/lib/stock-recommend-score.ts）：
+  - 8 个子项拆为独立因子 RecommendFactorKey（main/sub/theme/pullback/stab/volume/
+    recency/entry，RECOMMEND_FACTOR_LABELS 中文标签），conceptScoreOf/patternScoreOf
+    返回 breakdown（未乘系数原始子项分，随 RecommendScore.breakdown 输出）
+  - scoreStocks(stocks, fcList, tuning?) 新增 RecommendTuning{multipliers,scale}：
+    默认全 1 = 现行手工分值；scale 把校准后满分线性重标定回 21 分刻度
+    （fullScoreOf/scaleOf 辅助），9 分底线/★评级/前端展示无需改动
+  - 行为不变验证：git show 提取重构前引擎 + 冻结同一份候选池数据对拍——44 只
+    总分/概念分/形态分/名次/reasons 文案全部逐比特一致（盘中数据漂移会改变结果，
+    对拍必须用同一份冻结数据，第一次对拍差异即此原因）
+  - 入场模拟抽共享 src/lib/entry-sim.ts（locateLimitUp/entriesFor/ENTRY_LABELS，
+    Task 62 引入 Task 64 抽出），strategy-optimizer.ts 改 import 复跑正常
+- 新增 scripts/score-calibrate.ts（复跑：bun run scripts/score-calibrate.ts，
+  BASE_URL 可覆盖）：
+  - 消融实验：回踩语境（dip10/15/20/25 合并，今日 n=124）每因子原始分 vs 收益
+    Spearman + 有/无信号组均涨差；追涨语境（next1）作对照
+  - 权重网格寻优：乘数 ∈ {0.5,1.5,2} × 最多 3 因子偏离（1789 组合），目标=
+    回踩语境总分↔收益 Spearman 最大化；scale 满分重标定保证 21 分刻度不变
+  - 采用判据（三条同时满足才 adopted）：①回踩 ρ 提升≥0.10 ②next1 holdout ρ
+    不低于默认-0.05 ③校准后荐名单回踩均涨不低于默认名单
+  - 落盘 .cache/score-calibration.json + data/score-calibration.json（入库兜底，
+    沿用 Task 62 双落盘惯例）
+- 实测结论（2026-12-01，候选池 44 只 → 323 条入场样本，收益截至 11-30）：
+  - 消融：量能结构最强（ρ=0.27，有信号组 +13.2% vs 无信号 +3.0%，差 +10.3pct）；
+    涨停时效 ρ=0.19 次强；次概念命中 ρ=0.15（有信号 +14.4% vs +4.7%）；主概念
+    ρ=0.09（样本仅 4 只）；**回撤位置 ρ=-0.28 为负贡献**——「健康回撤区」档位
+    反而不如深回踩（与 Task 62 dip25 胜率 93% 互相印证）；当日介入区 ρ=0 无预测力
+  - 最优组合：回撤位置×0.5 + 量能结构×2 + 涨停时效×2（scale=0.866）→
+    ρ回踩 0.09→0.32（+0.24）｜ρ追涨 -0.01→0.42（holdout 反而大幅改善）｜
+    名单回踩均涨 +10.1%→+14.1% —— 三条判据全过 adopted=true
+  - 诚实边界：单期横截面 + 同股多入场点非独立 + 收益右删失（K线口径滞后实时一天）
+    + 盘中数据漂移会让名单随时间小幅变化；每周复跑滚动验证
+- route（limit-up-pullback）：loadScoreCalibration() 读 .cache 优先/data 兜底
+  （adopted=true 且 generatedOn 7 天内才应用）；Step 5.5 scoreStocks 传入
+  {multipliers,scale}；recommendMeta.calibration 附带（adopted/changedFactors/
+  defaultRhoDip→bestRhoDip/名单收益对比/ablation 摘要）——未校准/未采用不影响
+  打分主流程
+- 前端 limit-up-pullback-screener.tsx：RecommendCalibrationMeta 类型；
+  RecommendPrincipleSection 新增「⑤ 打分权重校准」（方法+动态注入当前校准结论：
+  权重调整/ρ 提升/名单收益/消融发现按 ablation 数据动态渲染——最强因子、负贡献
+  因子自动生成文案，无信号组为空不显示对比；未采用/无落盘降级提示），原 ⑤ 边界
+  与免责改 ⑥；③ 段注明「以上为默认基线权重，实际已按回测校准（见⑤）」
+- 浏览器实测（密码 888888）：荐名单 2→4 只（中新赛克 12.4/永新光学 11.3/康盛股份
+  9.5/川润股份 9.4，推荐列降序置顶）；tooltip 校准后分值+命中链+逐股买点提示完整；
+  原理区 ⑤ 段动态结论正确注入（回撤位置×0.5、量能结构×2、涨停时效×2；ρ 0.09→0.32；
+  +14.1% vs +10.1%）；390px 无溢出（scrollW=390）；console 0 错误；lint 通过
+- 涉及文件：src/lib/stock-recommend-score.ts（重构）、src/lib/entry-sim.ts（新增）、
+  scripts/score-calibrate.ts（新增）、scripts/strategy-optimizer.ts（改 import）、
+  src/app/api/stock/limit-up-pullback/route.ts、
+  src/components/limit-up-pullback-screener.tsx、data/strategy-best.json（滚动复跑
+  更新）、data/score-calibration.json（新增入库）、worklog.md

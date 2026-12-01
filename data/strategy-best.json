@@ -1,253 +1,253 @@
 {
- "generatedOn": "2026-11-30",
- "asOf": "2026-11-27",
- "poolDate": "2026-11-30",
- "sampleStocks": 93,
- "sampledRows": 589,
+ "generatedOn": "2026-12-01",
+ "asOf": "2026-11-30",
+ "poolDate": "2026-12-01",
+ "sampleStocks": 44,
+ "sampledRows": 323,
  "chosen": {
-  "entry": "shrink",
-  "entryLabel": "缩量日收盘（量≤涨停日55%）",
-  "filterLabel": "命中预测热点",
-  "n": 11,
-  "winRate": 0.9090909090909091,
-  "avgReturn": 5.376835151669246,
-  "medianReturn": 7.231920199501252,
-  "bestWin": 11.820728291316529,
-  "worstLoss": -15.728216420257946
+  "entry": "dip25",
+  "entryLabel": "回踩≥25%首触日收盘",
+  "filterLabel": "全池",
+  "n": 14,
+  "winRate": 0.9285714285714286,
+  "avgReturn": 11.273481729588411,
+  "medianReturn": 11.201027233635918,
+  "bestWin": 28.90276538804637,
+  "worstLoss": -3.4715525554483984
  },
  "bestEv": {
-  "entry": "dip20",
-  "entryLabel": "回踩≥20%首触日收盘",
-  "filterLabel": "命中预测热点",
-  "n": 10,
-  "winRate": 0.9,
-  "avgReturn": 8.393455366254276,
-  "medianReturn": 8.827577401721543,
-  "bestWin": 23.859649122807024,
-  "worstLoss": -1.3698630136986245
+  "entry": "dip25",
+  "entryLabel": "回踩≥25%首触日收盘",
+  "filterLabel": "全池·入场距涨停≤5日",
+  "n": 8,
+  "winRate": 0.875,
+  "avgReturn": 11.664806034997081,
+  "medianReturn": 9.085665715499957,
+  "bestWin": 28.90276538804637,
+  "worstLoss": -3.4715525554483984
  },
  "leaderboard": [
   {
-   "entry": "shrink",
-   "entryLabel": "缩量日收盘（量≤涨停日55%）",
-   "filterLabel": "命中预测热点",
-   "n": 11,
-   "winRate": 0.9090909090909091,
-   "avgReturn": 5.376835151669246,
-   "medianReturn": 7.231920199501252,
-   "bestWin": 11.820728291316529,
-   "worstLoss": -15.728216420257946
+   "entry": "dip25",
+   "entryLabel": "回踩≥25%首触日收盘",
+   "filterLabel": "全池",
+   "n": 14,
+   "winRate": 0.9285714285714286,
+   "avgReturn": 11.273481729588411,
+   "medianReturn": 11.201027233635918,
+   "bestWin": 28.90276538804637,
+   "worstLoss": -3.4715525554483984
+  },
+  {
+   "entry": "dip25",
+   "entryLabel": "回踩≥25%首触日收盘",
+   "filterLabel": "全池·入场距涨停≤5日",
+   "n": 8,
+   "winRate": 0.875,
+   "avgReturn": 11.664806034997081,
+   "medianReturn": 9.085665715499957,
+   "bestWin": 28.90276538804637,
+   "worstLoss": -3.4715525554483984
   },
   {
    "entry": "dip20",
    "entryLabel": "回踩≥20%首触日收盘",
-   "filterLabel": "命中预测热点",
-   "n": 10,
-   "winRate": 0.9,
-   "avgReturn": 8.393455366254276,
-   "medianReturn": 8.827577401721543,
-   "bestWin": 23.859649122807024,
-   "worstLoss": -1.3698630136986245
+   "filterLabel": "全池",
+   "n": 29,
+   "winRate": 0.8620689655172413,
+   "avgReturn": 9.807768419687227,
+   "medianReturn": 9.171597633136086,
+   "bestWin": 28.90276538804637,
+   "worstLoss": -3.4715525554483984
   },
   {
    "entry": "shrink",
    "entryLabel": "缩量日收盘（量≤涨停日55%）",
    "filterLabel": "全池·入场日涨0~6%",
-   "n": 9,
-   "winRate": 0.8888888888888888,
-   "avgReturn": 5.410708177096041,
-   "medianReturn": 4.505971769815398,
-   "bestWin": 19.930374238468218,
-   "worstLoss": -6.521739130434789
-  },
-  {
-   "entry": "shrink",
-   "entryLabel": "缩量日收盘（量≤涨停日55%）",
-   "filterLabel": "命中预测热点·入场距涨停≤5日",
-   "n": 8,
-   "winRate": 0.875,
-   "avgReturn": 4.363205536628817,
-   "medianReturn": 6.608660829677637,
-   "bestWin": 11.820728291316529,
-   "worstLoss": -15.728216420257946
-  },
-  {
-   "entry": "dip20",
-   "entryLabel": "回踩≥20%首触日收盘",
-   "filterLabel": "命中预测热点·入场距涨停≤5日",
    "n": 7,
    "winRate": 0.8571428571428571,
-   "avgReturn": 5.943065914495492,
-   "medianReturn": 4.038834951456316,
-   "bestWin": 13.827993254637438,
-   "worstLoss": -1.3698630136986245
+   "avgReturn": 6.628966743074729,
+   "medianReturn": 4.3973941368078195,
+   "bestWin": 25.761531766753688,
+   "worstLoss": 0
   },
   {
-   "entry": "dip25",
-   "entryLabel": "回踩≥25%首触日收盘",
-   "filterLabel": "全池",
+   "entry": "dip20",
+   "entryLabel": "回踩≥20%首触日收盘",
+   "filterLabel": "全池·入场距涨停≤3日",
+   "n": 13,
+   "winRate": 0.8461538461538461,
+   "avgReturn": 10.79702968360933,
+   "medianReturn": 10.989010989010971,
+   "bestWin": 28.90276538804637,
+   "worstLoss": -3.4715525554483984
+  },
+  {
+   "entry": "dip20",
+   "entryLabel": "回踩≥20%首触日收盘",
+   "filterLabel": "全池·入场距涨停≤5日",
    "n": 21,
    "winRate": 0.8095238095238095,
-   "avgReturn": 4.677023806511757,
-   "medianReturn": 4.975124378109452,
-   "bestWin": 22.925958965209613,
-   "worstLoss": -12.635078969243551
+   "avgReturn": 8.993703838212811,
+   "medianReturn": 7.460890493381456,
+   "bestWin": 28.90276538804637,
+   "worstLoss": -3.4715525554483984
+  },
+  {
+   "entry": "dip15",
+   "entryLabel": "回踩≥15%首触日收盘",
+   "filterLabel": "全池",
+   "n": 38,
+   "winRate": 0.7368421052631579,
+   "avgReturn": 5.287676758649064,
+   "medianReturn": 5.960055308035028,
+   "bestWin": 18.58695652173914,
+   "worstLoss": -13.107638888888884
+  },
+  {
+   "entry": "dip15",
+   "entryLabel": "回踩≥15%首触日收盘",
+   "filterLabel": "全池·入场距涨停≤5日",
+   "n": 35,
+   "winRate": 0.7142857142857143,
+   "avgReturn": 5.113036292691855,
+   "medianReturn": 4.87483530961792,
+   "bestWin": 18.58695652173914,
+   "worstLoss": -13.107638888888884
+  },
+  {
+   "entry": "dip15",
+   "entryLabel": "回踩≥15%首触日收盘",
+   "filterLabel": "全池·入场距涨停≤3日",
+   "n": 27,
+   "winRate": 0.7037037037037037,
+   "avgReturn": 5.207169961549619,
+   "medianReturn": 5.913043478260871,
+   "bestWin": 18.58695652173914,
+   "worstLoss": -13.107638888888884
   },
   {
    "entry": "shrink",
    "entryLabel": "缩量日收盘（量≤涨停日55%）",
-   "filterLabel": "命中预测热点·入场距涨停≤3日",
-   "n": 5,
-   "winRate": 0.8,
-   "avgReturn": 2.3475509245956694,
-   "medianReturn": 5.985401459854023,
-   "bestWin": 11.820728291316529,
-   "worstLoss": -15.728216420257946
+   "filterLabel": "全池",
+   "n": 24,
+   "winRate": 0.6666666666666666,
+   "avgReturn": 2.9730875250831676,
+   "medianReturn": 4.4247244656641875,
+   "bestWin": 25.761531766753688,
+   "worstLoss": -21.796875000000004
   },
   {
-   "entry": "dip15",
-   "entryLabel": "回踩≥15%首触日收盘",
-   "filterLabel": "命中预测热点",
-   "n": 14,
-   "winRate": 0.7857142857142857,
-   "avgReturn": 4.063110649216919,
-   "medianReturn": 3.6472729506811907,
-   "bestWin": 14.028610982925693,
-   "worstLoss": -6.361412093673547
-  },
-  {
-   "entry": "dip15",
-   "entryLabel": "回踩≥15%首触日收盘",
-   "filterLabel": "命中预测热点·入场距涨停≤5日",
-   "n": 14,
-   "winRate": 0.7857142857142857,
-   "avgReturn": 4.063110649216919,
-   "medianReturn": 3.6472729506811907,
-   "bestWin": 14.028610982925693,
-   "worstLoss": -6.361412093673547
-  },
-  {
-   "entry": "dip25",
-   "entryLabel": "回踩≥25%首触日收盘",
+   "entry": "shrink",
+   "entryLabel": "缩量日收盘（量≤涨停日55%）",
    "filterLabel": "全池·入场距涨停≤5日",
-   "n": 13,
-   "winRate": 0.7692307692307693,
-   "avgReturn": 3.9771777661945915,
-   "medianReturn": 4.504504504504503,
-   "bestWin": 22.925958965209613,
-   "worstLoss": -12.635078969243551
+   "n": 17,
+   "winRate": 0.5882352941176471,
+   "avgReturn": 1.5686673559369664,
+   "medianReturn": 0.9960159362550014,
+   "bestWin": 25.761531766753688,
+   "worstLoss": -21.796875000000004
   },
   {
-   "entry": "dip20",
-   "entryLabel": "回踩≥20%首触日收盘",
+   "entry": "dip10",
+   "entryLabel": "回踩≥10%首触日收盘",
    "filterLabel": "全池",
    "n": 43,
-   "winRate": 0.7674418604651163,
-   "avgReturn": 5.036624817732015,
-   "medianReturn": 5.314009661835772,
-   "bestWin": 25.41993281075028,
-   "worstLoss": -12.635078969243551
-  },
-  {
-   "entry": "dip20",
-   "entryLabel": "回踩≥20%首触日收盘",
-   "filterLabel": "全池·入场距涨停≤5日",
-   "n": 33,
-   "winRate": 0.7272727272727273,
-   "avgReturn": 4.060937768970437,
-   "medianReturn": 4.038834951456316,
-   "bestWin": 25.41993281075028,
-   "worstLoss": -12.635078969243551
+   "winRate": 0.5813953488372093,
+   "avgReturn": 1.4817636741510496,
+   "medianReturn": 0.48661800486617945,
+   "bestWin": 17.010676156583628,
+   "worstLoss": -18.518518518518523
   }
  ],
  "reference": [
   {
    "entry": "yesterday",
    "entryLabel": "昨日收盘（隔日基线）",
-   "filterLabel": "命中热点+池内Top10（今日口径†）",
-   "n": 18,
-   "winRate": 1,
-   "avgReturn": 9.206639076359956,
-   "medianReturn": 9.715013371156711,
-   "bestWin": 20.009713453132584,
-   "worstLoss": 4.956268221574334
-  },
-  {
-   "entry": "yesterday",
-   "entryLabel": "昨日收盘（隔日基线）",
    "filterLabel": "池内打分Top10（今日口径†）",
-   "n": 92,
-   "winRate": 0.9130434782608695,
-   "avgReturn": 5.908868477916516,
-   "medianReturn": 6.275641446648272,
-   "bestWin": 20.009713453132584,
-   "worstLoss": -5.000000000000016
+   "n": 44,
+   "winRate": 0.9772727272727273,
+   "avgReturn": 4.56004356251923,
+   "medianReturn": 3.937825459564581,
+   "bestWin": 10.18181818181818,
+   "worstLoss": -0.10389610389610615
   },
   {
    "entry": "yesterday",
    "entryLabel": "昨日收盘（隔日基线）",
    "filterLabel": "形态分≥6（今日口径†）",
-   "n": 92,
-   "winRate": 0.9130434782608695,
-   "avgReturn": 5.908868477916516,
-   "medianReturn": 6.275641446648272,
-   "bestWin": 20.009713453132584,
-   "worstLoss": -5.000000000000016
+   "n": 44,
+   "winRate": 0.9772727272727273,
+   "avgReturn": 4.56004356251923,
+   "medianReturn": 3.937825459564581,
+   "bestWin": 10.18181818181818,
+   "worstLoss": -0.10389610389610615
   },
   {
-   "entry": "shrink",
-   "entryLabel": "缩量日收盘（量≤涨停日55%）",
-   "filterLabel": "命中热点+池内Top10（今日口径†）",
-   "n": 11,
-   "winRate": 0.9090909090909091,
-   "avgReturn": 5.376835151669246,
-   "medianReturn": 7.231920199501252,
-   "bestWin": 11.820728291316529,
-   "worstLoss": -15.728216420257946
+   "entry": "dip25",
+   "entryLabel": "回踩≥25%首触日收盘",
+   "filterLabel": "池内打分Top10（今日口径†）",
+   "n": 14,
+   "winRate": 0.9285714285714286,
+   "avgReturn": 11.273481729588411,
+   "medianReturn": 11.201027233635918,
+   "bestWin": 28.90276538804637,
+   "worstLoss": -3.4715525554483984
+  },
+  {
+   "entry": "dip25",
+   "entryLabel": "回踩≥25%首触日收盘",
+   "filterLabel": "形态分≥6（今日口径†）",
+   "n": 14,
+   "winRate": 0.9285714285714286,
+   "avgReturn": 11.273481729588411,
+   "medianReturn": 11.201027233635918,
+   "bestWin": 28.90276538804637,
+   "worstLoss": -3.4715525554483984
   },
   {
    "entry": "dip20",
    "entryLabel": "回踩≥20%首触日收盘",
-   "filterLabel": "命中热点+池内Top10（今日口径†）",
-   "n": 10,
-   "winRate": 0.9,
-   "avgReturn": 8.393455366254276,
-   "medianReturn": 8.827577401721543,
-   "bestWin": 23.859649122807024,
-   "worstLoss": -1.3698630136986245
-  },
-  {
-   "entry": "dip25",
-   "entryLabel": "回踩≥25%首触日收盘",
    "filterLabel": "池内打分Top10（今日口径†）",
-   "n": 21,
-   "winRate": 0.8095238095238095,
-   "avgReturn": 4.677023806511757,
-   "medianReturn": 4.975124378109452,
-   "bestWin": 22.925958965209613,
-   "worstLoss": -12.635078969243551
+   "n": 29,
+   "winRate": 0.8620689655172413,
+   "avgReturn": 9.807768419687227,
+   "medianReturn": 9.171597633136086,
+   "bestWin": 28.90276538804637,
+   "worstLoss": -3.4715525554483984
   },
   {
-   "entry": "dip25",
-   "entryLabel": "回踩≥25%首触日收盘",
+   "entry": "dip20",
+   "entryLabel": "回踩≥20%首触日收盘",
    "filterLabel": "形态分≥6（今日口径†）",
-   "n": 21,
-   "winRate": 0.8095238095238095,
-   "avgReturn": 4.677023806511757,
-   "medianReturn": 4.975124378109452,
-   "bestWin": 22.925958965209613,
-   "worstLoss": -12.635078969243551
+   "n": 29,
+   "winRate": 0.8620689655172413,
+   "avgReturn": 9.807768419687227,
+   "medianReturn": 9.171597633136086,
+   "bestWin": 28.90276538804637,
+   "worstLoss": -3.4715525554483984
   },
   {
    "entry": "dip15",
    "entryLabel": "回踩≥15%首触日收盘",
-   "filterLabel": "命中热点+池内Top10（今日口径†）",
-   "n": 14,
-   "winRate": 0.7857142857142857,
-   "avgReturn": 4.063110649216919,
-   "medianReturn": 3.6472729506811907,
-   "bestWin": 14.028610982925693,
-   "worstLoss": -6.361412093673547
+   "filterLabel": "池内打分Top10（今日口径†）",
+   "n": 38,
+   "winRate": 0.7368421052631579,
+   "avgReturn": 5.287676758649064,
+   "medianReturn": 5.960055308035028,
+   "bestWin": 18.58695652173914,
+   "worstLoss": -13.107638888888884
+  },
+  {
+   "entry": "dip15",
+   "entryLabel": "回踩≥15%首触日收盘",
+   "filterLabel": "形态分≥6（今日口径†）",
+   "n": 38,
+   "winRate": 0.7368421052631579,
+   "avgReturn": 5.287676758649064,
+   "medianReturn": 5.960055308035028,
+   "bestWin": 18.58695652173914,
+   "worstLoss": -13.107638888888884
   }
  ],
  "scoreValidation": [
@@ -257,65 +257,65 @@
    "quartiles": [
     {
      "q": "Q1",
-     "n": 24,
-     "avgTotal": 9.5,
-     "avgReturn": -9.775035638024223,
-     "winRate": 0.20833333333333334
+     "n": 11,
+     "avgTotal": 8.8,
+     "avgReturn": -10.75100709121318,
+     "winRate": 0.09090909090909091
     },
     {
      "q": "Q2",
-     "n": 24,
-     "avgTotal": 7.4,
-     "avgReturn": -6.421639602335379,
-     "winRate": 0.3333333333333333
+     "n": 11,
+     "avgTotal": 7.2,
+     "avgReturn": -4.396719751633932,
+     "winRate": 0.2727272727272727
     },
     {
      "q": "Q3",
-     "n": 24,
-     "avgTotal": 6.5,
-     "avgReturn": -11.481346999062254,
-     "winRate": 0.125
+     "n": 11,
+     "avgTotal": 6.7,
+     "avgReturn": -15.178365474071654,
+     "winRate": 0
     },
     {
      "q": "Q4",
-     "n": 21,
-     "avgTotal": 5.3,
-     "avgReturn": -9.27856314306192,
-     "winRate": 0.14285714285714285
+     "n": 11,
+     "avgTotal": 5.8,
+     "avgReturn": -5.25270417787845,
+     "winRate": 0.2727272727272727
     }
    ]
   },
   {
    "entry": "dip15",
-   "spearman": 0.16,
+   "spearman": -0.06,
    "quartiles": [
     {
      "q": "Q1",
-     "n": 14,
-     "avgTotal": 10.1,
-     "avgReturn": 1.1662936511061408,
-     "winRate": 0.5714285714285714
+     "n": 10,
+     "avgTotal": 8.9,
+     "avgReturn": 2.8931815167341326,
+     "winRate": 0.7
     },
     {
      "q": "Q2",
-     "n": 14,
-     "avgTotal": 7.9,
-     "avgReturn": 2.52807567126682,
-     "winRate": 0.7857142857142857
+     "n": 10,
+     "avgTotal": 7.2,
+     "avgReturn": 10.807524123078219,
+     "winRate": 1
     },
     {
      "q": "Q3",
-     "n": 14,
-     "avgTotal": 6.9,
-     "avgReturn": 2.85464900549141,
-     "winRate": 0.6428571428571429
+     "n": 10,
+     "avgTotal": 6.7,
+     "avgReturn": 0.511545052540684,
+     "winRate": 0.4
     },
     {
      "q": "Q4",
-     "n": 13,
+     "n": 8,
      "avgTotal": 5.8,
-     "avgReturn": -3.162728107120529,
-     "winRate": 0.46153846153846156
+     "avgReturn": 7.351151238141759,
+     "winRate": 0.875
     }
    ]
   }
