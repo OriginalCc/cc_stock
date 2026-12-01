@@ -170,6 +170,12 @@ interface PullbackResult {
   summary: {
     totalScanned: number;
     totalPullback: number;
+    // Task 65：池子健康度（回答「为什么候选池变小」）
+    poolWindow?: string;
+    poolDayCounts?: { date: string; count: number }[]; // 逐日涨停家数
+    notPulledBack?: number;        // 仍在涨停价上方未回落
+    insufficientApproach?: number; // 回踩不足（回吐<30%）
+    klineFailed?: number;
   };
   timestamp: string;
   cached?: boolean;
@@ -3995,6 +4001,42 @@ export const LimitUpPullbackScreener = React.memo(function LimitUpPullbackScreen
           </div>
         )}
       </div>
+
+      {/* ── 池子健康度状态行（Task 65：回答「为什么候选池变小」） ── */}
+      {result?.success && !result.error && (() => {
+        const sm = result.summary;
+        const scanned = sm.totalScanned;
+        const notPulled = sm.notPulledBack;
+        if (!scanned || notPulled === undefined) return null;
+        const ratio = notPulled / scanned;
+        const surge = (sm.poolDayCounts ?? []).filter(d => d.count >= 100); // 涨停潮日（≥100 只）
+        const strongPhase = scanned >= 100 && ratio >= 0.6;
+        const surgeText = surge.length > 0
+          ? surge.map(d => `${d.date.slice(5)} 涨停${d.count} 只`).join("、")
+          : "";
+        if (strongPhase) {
+          return (
+            <div className="flex items-start gap-2 text-[11px] text-muted-foreground px-1" data-testid="pool-health-line">
+              <Flame className="w-3 h-3 text-orange-500 shrink-0 mt-0.5" />
+              <span>
+                <span className="font-semibold text-foreground">涨停潮强势期</span>
+                ：统计窗口{sm.poolWindow ? `（${sm.poolWindow}）` : ""}内涨停 {scanned} 只，其中 {notPulled} 只（{Math.round(ratio * 100)}%）仍站在涨停价上方未回落{surgeText ? `（${surgeText}，潮未退）` : ""}——强势股不给回踩买点，<b className="text-foreground">候选池缩小是市场现象</b>，非数据缺失；潮退回落（回吐 ≥30% 起涨涨幅）后池子自然恢复。回踩买点是「等」出来的，不是「筛」出来的。
+              </span>
+            </div>
+          );
+        }
+        if (ratio < 0.6 && scanned >= 100 && sm.insufficientApproach !== undefined && sm.insufficientApproach > scanned * 0.5) {
+          return (
+            <div className="flex items-start gap-2 text-[11px] text-muted-foreground px-1" data-testid="pool-health-line">
+              <Activity className="w-3 h-3 text-emerald-500 shrink-0 mt-0.5" />
+              <span>
+                池子状态：统计窗口{sm.poolWindow ? `（${sm.poolWindow}）` : ""}涨停 {scanned} 只 → 已回落但回踩不足 {sm.insufficientApproach} 只（回吐 &lt;30% 起涨涨幅，尚在半路）→ 达标入选 {sm.totalPullback} 只。
+              </span>
+            </div>
+          );
+        }
+        return null;
+      })()}
 
       {/* ── 「荐」标记说明行（Task 61：个股上涨概率打分依据，来自预测热点快照） ── */}
       {result?.recommendMeta && displayedStocks.some(s => s.recommended) && (

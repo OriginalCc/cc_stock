@@ -45,6 +45,12 @@ interface PullbackResult {
   summary: {
     totalScanned: number;
     totalPullback: number;
+    // Task 65：池子健康度（回答「为什么候选池变小」——把过滤统计与市场阶段透明化）
+    poolWindow?: string;        // 涨停池统计窗口说明（如「2026-11-17~11-30」）
+    poolDayCounts?: { date: string; count: number }[]; // 逐日涨停家数（识别涨停潮）
+    notPulledBack?: number;     // 仍在涨停收盘价上方未回落（强势股，无回踩买点）
+    insufficientApproach?: number; // 已回落但回吐 <30% 起涨涨幅（回踩不足）
+    klineFailed?: number;       // K线拉取失败数（数据源降级可见化）
   };
   timestamp: string;
   cached?: boolean;
@@ -269,10 +275,15 @@ export async function GET(request: NextRequest) {
     // Step 2: 涨停股池 per day, most recent first, excluding today.
     // A stock whose most-recent seal was TODAY can never satisfy
     // daysSinceLimitUp >= 1, so its pool is not queried.
-    const poolDates = tradeDates.slice(0, -1).slice(-10);
+    // Task 65 fix: 按真实今日过滤（日历最新 bar 盘中时是昨日——旧的 slice(0,-1)
+    // 会把昨日池整池误杀：如 2026-12-01 盘中日历只到 11-30，221 只 11-30 涨停股
+    // 全部漏掉，而它们今天正是第 1 个回踩交易日）。
+    const todayCN = getTodayKey();
+    const poolDates = tradeDates.filter(d => d !== todayCN).slice(-10);
     const candidates = new Map<string, PoolCandidate>(); // insertion order: most recent seal first
     const POOL_CONCURRENCY = 3;
     let poolDaysOk = 0;
+    const poolDayCounts: { date: string; count: number }[] = []; // Task 65：逐日涨停家数
 
     for (let i = 0; i < poolDates.length; i += POOL_CONCURRENCY) {
       const batch = poolDates.slice(i, i + POOL_CONCURRENCY).reverse();
@@ -281,6 +292,7 @@ export async function GET(request: NextRequest) {
         const r = results[j];
         if (r.status !== "fulfilled") continue;
         poolDaysOk++;
+        poolDayCounts.push({ date: batch[j], count: r.value.length });
         for (const c of r.value) {
           if (!candidates.has(c.code)) candidates.set(c.code, { ...c, poolDate: batch[j] });
         }
@@ -298,6 +310,9 @@ export async function GET(request: NextRequest) {
     const pullbackStocks: PullbackStock[] = [];
     let klineOk = 0;
     let klineFailed = 0;
+    // Task 65：过滤原因计数（池子健康度）
+    let cntNotPulledBack = 0;    // 仍在涨停收盘价上方（强势未回落）
+    let cntInsufficient = 0;     // 已回落但回踩 <30% 起涨涨幅
     const BATCH_SIZE = 30;
     const TOTAL_BUDGET_MS = 45_000;
     const startTime = Date.now();
@@ -345,7 +360,7 @@ export async function GET(request: NextRequest) {
         const currentPrice = latestDay.close;
 
         // Must have declined from limit-up close
-        if (currentPrice >= limitUpClose) continue;
+        if (currentPrice >= limitUpClose) { cntNotPulledBack++; continue; }
 
         // Calculate pullback metrics
         const pullbackPct = ((limitUpClose - currentPrice) / limitUpClose) * 100;
@@ -354,7 +369,7 @@ export async function GET(request: NextRequest) {
         const approachPct = totalRise > 0 ? Math.min((currentDrop / totalRise) * 100, 100) : 0;
 
         // Only include stocks that have pulled back at least 30% toward pre-limit-up price
-        if (approachPct < 30) continue;
+        if (approachPct < 30) { cntInsufficient++; continue; }
 
         // Calculate days since limit-up
         const daysSinceLimitUp = kline.length - 1 - targetIdx;
@@ -545,6 +560,12 @@ export async function GET(request: NextRequest) {
       summary: {
         totalScanned: candList.length,
         totalPullback: pullbackStocks.length,
+        // Task 65：池子健康度——把「为什么候选池变小」透明化（过滤统计 + 逐日涨停家数）
+        poolWindow: poolDates.length ? `${poolDates[0]}~${poolDates[poolDates.length - 1]}` : "",
+        poolDayCounts: poolDayCounts.sort((a, b) => a.date.localeCompare(b.date)),
+        notPulledBack: cntNotPulledBack,
+        insufficientApproach: cntInsufficient,
+        klineFailed,
       },
       timestamp: new Date().toISOString(),
       recommendMeta,
