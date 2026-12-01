@@ -2,13 +2,13 @@
  * 热点概念与个股涨跌关系分析（复跑：bun run scripts/concept-momentum-analysis.ts）
  *
  * 数据源（本地 dev server API）：
- * - /api/stock/hot-concepts   近 5 个交易日每日涨幅前 8 的概念板块 + 频次统计
+ * - /api/stock/hot-concepts   近 8 个交易日每日涨幅前 8 的概念板块 + 频次统计（API 默认窗口，可用 ?days 覆盖）
  * - /api/stock/limit-up-pullback 涨停回踩候选池（个股 top6 贴切概念，按今日板块涨幅降序）
  *
  * 分析维度：
  * 1. 热点概念成分股 vs 非成分股：今日涨跌 / 回踩深度 / 最大回撤差异
  * 2. 概念板块动量 → 成分股表现：板块涨幅与候选池成分股平均涨跌的相关性
- * 3. 持续性热点（5 日内 ≥2 次上榜）vs 一日热点：成分股表现差异
+ * 3. 持续性热点（期内 ≥2 次上榜）vs 一日热点：成分股表现差异
  * 4. 主概念（concepts[0]）命中热点的领先效应
  */
 

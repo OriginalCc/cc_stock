@@ -52,7 +52,7 @@ interface HotConceptsResponse {
   meta: {
     todayBoards: number;    // 今日快照覆盖的板块数（clist 过滤风格后）
     boardsKnown: number;    // 已有历史日 K 的板块数
-    candidates: number;     // 候选板块数（今日涨幅/5日涨幅/主力净流入 各前 260 去重）
+    candidates: number;     // 候选板块数（今日涨幅/5日涨幅/主力净流入 各前 300 去重）
     complete: boolean;      // 候选与已收录板块是否全部就绪
     warmupRunning: boolean;
     daysBack: number;       // 实际覆盖交易日数
@@ -65,7 +65,7 @@ interface BoardBar { date: string; close: number; volume: number; amount: number
 
 interface BoardEntry {
   name: string;
-  bars: BoardBar[];       // 最近 8 个交易日（含盘中未收盘条目）
+  bars: BoardBar[];       // 最近 10 个交易日（含盘中未收盘条目；≥ 窗口 8 日 + 最老日量能参照前一日）
   fetchedOn: string;      // 抓取当天（北京时间日期）
   failCount: number;      // 当日连续失败次数（≥3 跳过，次日重置）
 }
@@ -77,8 +77,9 @@ interface ListRow { code: string; name: string; pct: number | null; volume: numb
 const historyCache = new Map<string, BoardEntry>();
 let lastList: Map<string, ListRow> | null = null;
 // 候选集按交易日冻结：盘中 f3 持续变动会导致候选集微变，warmup 将永远追着移动目标跑。
-// 今日列排名由全量清单驱动不受候选集影响；历史日排名依赖 f109/f62 前 260（每日前八的
-// 板块大概率 5 日累计/主力净流入仍靠前），冻结当天集合足以覆盖近 5 日的每日前八，次日自动重算
+// 今日列排名由全量清单驱动不受候选集影响；历史日排名依赖 f109/f62 前 300（每日前八的
+// 板块大概率 5 日累计/主力净流入仍靠前；窗口拉长到 8 日后更早的每日前八更可能跌出今日前 260，
+// 候选集相应加宽到 300 兜底），冻结当天集合足以覆盖近 8 日的每日前八，次日自动重算
 let frozenCandidates: { date: string; codes: string[] } | null = null;
 let diskLoaded = false;
 let lastDiskSave = 0;
@@ -229,7 +230,7 @@ async function fetchConceptList(): Promise<Map<string, ListRow>> {
 // ── 板块日 K（走限速队列） ───────────────────────────────
 
 async function fetchBoardKline(code: string): Promise<BoardBar[]> {
-  const query = `/api/qt/stock/kline/get?secid=90.${code}&klt=101&fqt=1&lmt=8&end=20500101&fields1=f1&fields2=f51,f53,f56,f57,f59`;
+  const query = `/api/qt/stock/kline/get?secid=90.${code}&klt=101&fqt=1&lmt=10&end=20500101&fields1=f1&fields2=f51,f53,f56,f57,f59`;
   const json = await gateRun(() => emRawJson([`http://push2his.eastmoney.com${query}`, `https://push2his.eastmoney.com${query}`], 2, 8000));
   const klines: unknown = json?.data?.klines;
   if (!Array.isArray(klines)) return [];
@@ -260,7 +261,7 @@ function getCandidates(list: Map<string, ListRow>): string[] {
       .map(r => ({ code: r.code, v: key(r) }))
       .filter(x => x.v != null)
       .sort((a, b) => (b.v as number) - (a.v as number))
-      .slice(0, 260)
+      .slice(0, 300)
       .map(x => x.code);
   const set = new Set<string>();
   for (const c of [...top(r => r.pct), ...top(r => r.gain5d), ...top(r => r.mainNet)]) set.add(c);
@@ -456,7 +457,7 @@ function buildVirtualList(): Map<string, ListRow> {
 }
 
 /**
- * 东财限流/网络故障降级：历史日 K 条目永不变化，磁盘缓存足以完整渲染近 5 日每日 Top8，
+ * 东财限流/网络故障降级：历史日 K 条目永不变化，磁盘缓存足以完整渲染近 8 日每日 Top8，
  * 不应因实时清单失败而整页报错。
  *   · 进程内有上一次成功清单（lastList）→ 今日列用该快照（口径 = 最近一次成功抓取）
  *   · 无 lastList（冷启动即限流）→ 虚拟清单 + 缓存中的今日 K
@@ -480,7 +481,7 @@ function buildDegradedResponse(daysBackReq: number, reason: string): HotConcepts
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const refresh = searchParams.get("refresh") === "1";
-  const daysBackReq = Math.min(Math.max(parseInt(searchParams.get("days") || "5", 10) || 5, 3), 10);
+  const daysBackReq = Math.min(Math.max(parseInt(searchParams.get("days") || "8", 10) || 8, 3), 10);
 
   loadDiskCache();
 
@@ -493,7 +494,7 @@ export async function GET(request: NextRequest) {
   try {
     const list = await fetchConceptList();
     if (list.size === 0) {
-      // 降级优先：磁盘/内存历史足以渲染近 5 日热点，不要因实时清单失败整页报错
+      // 降级优先：磁盘/内存历史足以渲染近 8 日热点，不要因实时清单失败整页报错
       const degraded = buildDegradedResponse(daysBackReq, "概念板块清单获取失败（东财限流？）");
       if (degraded) return NextResponse.json(degraded, { headers: { "Cache-Control": "no-store" } });
       throw new Error("概念板块清单获取失败（东财限流？请稍后重试）");

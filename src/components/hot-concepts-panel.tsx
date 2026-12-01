@@ -16,7 +16,7 @@ import {
   Layers,
 } from "lucide-react";
 
-// ── 近 5 日热点概念面板（每日概念板块涨幅前八） ─────────────────
+// ── 近 8 日热点概念面板（每日概念板块涨幅前八） ─────────────────
 // 数据：/api/stock/hot-concepts（东财概念板块，剔除风格类伪概念）
 // 服务端后台渐进补全历史日 K（meta.complete），前端自动轮询直至收敛
 
@@ -192,7 +192,7 @@ export function HotConceptsPanel({
     return m;
   }, [data]);
 
-  // 热点主题聚合：把 5 日榜单出现过的概念按大类归并（如 流感/独家药品/特色药 → 医药），
+  // 热点主题聚合：把期内榜单出现过的概念按大类归并（如 流感/独家药品/特色药 → 医药），
   // 排序按期内上榜概念数降序，一眼看出主线；点击大类可整类筛选个股
   const themeChips = useMemo(() => {
     if (!data) return [];
@@ -234,7 +234,7 @@ export function HotConceptsPanel({
         <div className="flex items-center justify-between flex-wrap gap-2">
           <div className="flex items-center gap-2 flex-wrap">
             <Flame className="w-4 h-4 text-amber-500" />
-            <h3 className="text-sm font-semibold">近 5 日热点概念</h3>
+            <h3 className="text-sm font-semibold">近 8 日热点概念</h3>
             <Badge variant="outline" className="text-[10px] py-0 px-1.5 bg-amber-500/5 border-amber-500/20 text-amber-600 dark:text-amber-400">
               每日涨幅前八
             </Badge>
@@ -283,8 +283,8 @@ export function HotConceptsPanel({
 
         {collapsed ? null : loading && !data ? (
           /* Loading skeleton（高度对齐真实列：日期头 + 主题行 + 8 条概念） */
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2 mt-3">
-            {Array.from({ length: 5 }).map((_, i) => (
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mt-3">
+            {Array.from({ length: 8 }).map((_, i) => (
               <Skeleton key={i} className="h-[128px] rounded-lg" />
             ))}
           </div>
@@ -336,8 +336,8 @@ export function HotConceptsPanel({
               </div>
             )}
 
-            {/* 5 日榜单（日期从早到晚，今日在最右；每日列内主题归类 chips） */}
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2 mt-3">
+            {/* 8 日榜单（日期从早到晚，今日在最右；每日列内主题归类 chips） */}
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mt-3">
               {dayColumns.map(d => {
                 const dayThemes = perDayThemes.get(d.date) ?? [];
                 const shownThemes = dayThemes.slice(0, MAX_DAY_THEME_CHIPS);
@@ -407,7 +407,7 @@ export function HotConceptsPanel({
                           disabled={!clickable}
                           aria-pressed={clickable ? isActive : undefined}
                           className={`flex w-full items-center gap-1.5 rounded-md px-1 py-0.5 text-left transition-colors min-w-0 ${clickable ? "cursor-pointer" : "cursor-default"} ${isActive ? "bg-amber-500/15 ring-1 ring-amber-500/50" : "hover:bg-accent/60"}`}
-                          title={`${it.name}（${it.code}）· 归类：${cat.name}\n当日 ${fmtPct(it.changePercent)} · 成交 ${it.amountYi} 亿${it.volRatio != null ? ` · 量能 ${it.volRatio}x` : ""}${hot >= 2 ? `\n近5日上榜 ${hot} 次` : ""}${clickable ? `\n点击${isActive ? "取消" : ""}筛选该概念` : ""}`}
+                          title={`${it.name}（${it.code}）· 归类：${cat.name}\n当日 ${fmtPct(it.changePercent)} · 成交 ${it.amountYi} 亿${it.volRatio != null ? ` · 量能 ${it.volRatio}x` : ""}${hot >= 2 ? `\n期内上榜 ${hot} 次` : ""}${clickable ? `\n点击${isActive ? "取消" : ""}筛选该概念` : ""}`}
                         >
                           <span
                             className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border text-[9px] font-bold ${RANK_STYLES[it.rank - 1]}`}
@@ -422,7 +422,7 @@ export function HotConceptsPanel({
                           />
                           <span className={`flex-1 truncate text-xs font-medium ${isActive ? "text-amber-700 dark:text-amber-400" : ""}`}>{it.name}</span>
                           {hot >= 2 && (
-                            <span className="inline-flex items-center gap-0.5 text-[9px] font-semibold text-amber-600 dark:text-amber-400 shrink-0" title={`近5日上榜 ${hot} 次`}>
+                            <span className="inline-flex items-center gap-0.5 text-[9px] font-semibold text-amber-600 dark:text-amber-400 shrink-0" title={`期内上榜 ${hot} 次`}>
                               <Flame className="w-2.5 h-2.5" />
                               {hot}
                             </span>
@@ -445,7 +445,7 @@ export function HotConceptsPanel({
                 <>
                   <span className="text-[10px] text-muted-foreground flex items-center gap-1">
                     <Flame className="w-3 h-3 text-amber-500" />
-                    5 日上榜最多：
+                    期内上榜最多：
                   </span>
                   {freqChips.map(f => {
                     const chipsActive = f.name === selectedConcept;

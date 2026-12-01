@@ -2662,3 +2662,36 @@ Work Log:
 - 涉及文件：src/app/api/stock/limit-up-pullback/route.ts、
   src/components/limit-up-pullback-screener.tsx、worklog.md
 - 未推送（按惯例等用户明确指令）。
+
+## Task 66: 近 5 日热点概念窗口扩展为近 8 日
+
+**需求**：用户提出「近 5 日热点概念改为近 8 日热点概念」。
+
+- 顺带确认：预测脚本 scripts/hot-concept-forecast.ts 本来就用 `?days=8` 抓数据（预测
+  模型按 8 日窗口设计），而 hot-concepts API 默认窗口是 5 日——本次改动顺带把 API
+  默认口径与预测回测口径对齐；concept-forecast.ts 全部按 perDay.length 动态适配，
+  无需改动（streak/半窗动量等信号自动享受更长窗口）
+- route（src/app/api/stock/hot-concepts/route.ts）：
+  - 默认 `days` 5→8（可用 ?days 覆盖，clamp 3~10 不变）
+  - 板块日 K 抓取 lmt 8→10：8 日窗口 + 最老日量能参照前一日 + 余量；旧磁盘缓存
+    只有 8 根（含盘中条），今天最老列（11-20）volRatio 暂为 null（纯展示缺失），
+    明日 warmup 按 fetchedOn 自动重拉 10 根补齐，无需手动清缓存
+  - 候选集 260→300（三指标各前 300 去重）：窗口拉长后更早的每日前八更可能跌出
+    今日前 260，加宽兜底保证 8 日窗口每日 Top8 完整可渲染
+  - 注释同步（近 5 日→近 8 日）
+- 前端面板（hot-concepts-panel.tsx）：
+  - 标题「近 5 日热点概念」→「近 8 日热点概念」
+  - 日列网格 grid-cols-3/5 → grid-cols-2 / md:grid-cols-4（8 列 = 桌面 4+4 平衡，
+    移动端 2×4）；骨架屏同步 8 块对齐真实列数
+  - 「近5日上榜 N 次」→「期内上榜 N 次」、「5 日上榜最多」→「期内上榜最多」
+    （与实际渲染天数解耦，warmup 中途列数不足时文案不失真）；「5日累计」保留
+    （东财 f109 字段口径，与展示窗口无关）
+- 注释同步：screener 面板处注释、scripts/concept-momentum-analysis.ts 头注释
+  （近 5 个交易日→近 8 个交易日 + 期内 ≥2 次上榜）
+- 实测：API 返回 11-20~12-01 共 8 个交易日、每日 Top8 齐全；东财限流时降级路径
+  照常 8 列渲染；浏览器验证（密码 888888）——桌面 4+4 平衡布局、390px 无溢出、
+  概念点击联动筛选/取消正常、tooltip「期内上榜 N 次」正确（20 个概念带火焰标记）、
+  console 0 错误；lint 通过
+- 涉及文件：src/app/api/stock/hot-concepts/route.ts、src/components/hot-concepts-panel.tsx、
+  src/components/limit-up-pullback-screener.tsx、scripts/concept-momentum-analysis.ts、worklog.md
+- 未推送（按惯例等用户明确指令）。

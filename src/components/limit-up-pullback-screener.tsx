@@ -3898,7 +3898,7 @@ export const LimitUpPullbackScreener = React.memo(function LimitUpPullbackScreen
         </Collapsible>
       </Card>
 
-      {/* ── 近 5 日热点概念（每日涨幅前八，板块共振的市况参照；点击概念可筛选下方股票，点击热点主题按大类整类筛选） ── */}
+      {/* ── 近 8 日热点概念（每日涨幅前八，板块共振的市况参照；点击概念可筛选下方股票，点击热点主题按大类整类筛选） ── */}
       <HotConceptsPanel
         selectedConcept={conceptKeyword}
         onSelectConcept={handleSelectHotConcept}
