@@ -9,6 +9,7 @@ import { useStockData, type TimeInterval, type StockSearchResult, type KLineItem
 const StockScreener = dynamic(() => import("@/components/stock-screener").then(m => ({ default: m.StockScreener })), { ssr: false, loading: () => <div className="h-[600px] flex items-center justify-center"><span className="text-sm text-muted-foreground animate-pulse">加载选股器...</span></div> });
 const IntradayScreener = dynamic(() => import("@/components/intraday-screener").then(m => ({ default: m.IntradayScreener })), { ssr: false, loading: () => <div className="h-[600px] flex items-center justify-center"><span className="text-sm text-muted-foreground animate-pulse">加载分时选股...</span></div> });
 const LimitUpPullbackScreener = dynamic(() => import("@/components/limit-up-pullback-screener").then(m => ({ default: m.LimitUpPullbackScreener })), { ssr: false, loading: () => <div className="h-[600px] flex items-center justify-center"><span className="text-sm text-muted-foreground animate-pulse">加载涨停回踩选股...</span></div> });
+const SpikePullbackScreener = dynamic(() => import("@/components/spike-pullback-screener").then(m => ({ default: m.SpikePullbackScreener })), { ssr: false, loading: () => <div className="h-[600px] flex items-center justify-center"><span className="text-sm text-muted-foreground animate-pulse">加载冲高回落选股...</span></div> });
 const EarlyTradingScreener = dynamic(() => import("@/components/early-trading-screener").then(m => ({ default: m.EarlyTradingScreener })), { ssr: false, loading: () => <div className="h-[600px] flex items-center justify-center"><span className="text-sm text-muted-foreground animate-pulse">加载早盘选股...</span></div> });
 const LowOpenScreener = dynamic(() => import("@/components/low-open-screener").then(m => ({ default: m.LowOpenScreener })), { ssr: false, loading: () => <div className="h-[600px] flex items-center justify-center"><span className="text-sm text-muted-foreground animate-pulse">加载低开选股...</span></div> });
 const SectorRotationPanel = dynamic(() => import("@/components/sector-rotation-panel").then(m => ({ default: m.SectorRotationPanel })), { ssr: false, loading: () => <div className="h-[600px] flex items-center justify-center"><span className="text-sm text-muted-foreground animate-pulse">加载板块轮动...</span></div> });
@@ -59,7 +60,7 @@ import {
 } from "lucide-react";
 
 export default function StockTAssistant() {
-  const [pageMode, setPageMode] = useState<"t-assistant" | "screener" | "intraday-screener" | "sector-rotation" | "early-screen" | "low-open" | "baota-deploy" | "limit-up-pullback">("limit-up-pullback");
+  const [pageMode, setPageMode] = useState<"t-assistant" | "screener" | "intraday-screener" | "sector-rotation" | "early-screen" | "low-open" | "baota-deploy" | "limit-up-pullback" | "spike-pullback">("limit-up-pullback");
   // Pause all market-data polling (timeline/quote/sector/index) while a screener
   // panel is active — their data is only rendered in T-assistant mode, and the
   // every-2.5s setState used to re-render the whole page (flickering tables).
@@ -949,7 +950,7 @@ export default function StockTAssistant() {
               <h1 className="text-lg font-bold hidden sm:block">做T助手</h1>
               <Badge variant="outline" className="text-xs hidden sm:flex">A股</Badge>
               <div className="flex items-center border border-border rounded-md overflow-hidden ml-1 overflow-x-auto max-w-full [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                {(["limit-up-pullback", "t-assistant", "screener", "low-open", "intraday-screener", "sector-rotation", "early-screen", "baota-deploy"] as const).map((mode) => (
+                {(["limit-up-pullback", "spike-pullback", "t-assistant", "screener", "low-open", "intraday-screener", "sector-rotation", "early-screen", "baota-deploy"] as const).map((mode) => (
                   <button key={mode} onClick={() => { setPageMode(mode); setScreenerSubView("screener"); }} className={`px-2.5 py-1 text-xs font-medium transition-colors flex items-center gap-1 shrink-0 ${pageMode === mode ? "bg-primary text-primary-foreground" : "bg-transparent text-muted-foreground hover:text-foreground"}`}>
                     {mode === "t-assistant" && "做T"}
                     {mode === "screener" && <><Filter className="w-3 h-3" />选股</>}
@@ -958,6 +959,7 @@ export default function StockTAssistant() {
                     {mode === "early-screen" && <><Clock className="w-3 h-3" />早盘选股</>}
                     {mode === "low-open" && <><TrendingDown className="w-3 h-3" />低开</>}
                     {mode === "limit-up-pullback" && <><Target className="w-3 h-3" />回踩选股</>}
+                    {mode === "spike-pullback" && <><TrendingDown className="w-3 h-3" />冲高回落</>}
                     {mode === "baota-deploy" && <><Server className="w-3 h-3" />部署</>}
                   </button>
                 ))}
@@ -1004,7 +1006,7 @@ export default function StockTAssistant() {
       {showSearch && (<div className="fixed inset-0 z-40" onClick={() => setShowSearch(false)} />)}
       <main className="flex-1 max-w-[1400px] mx-auto w-full px-4 py-4">
         {/* Screener sub-navigation bar */}
-        {pageMode !== "t-assistant" && pageMode !== "sector-rotation" && pageMode !== "baota-deploy" && (
+        {pageMode !== "t-assistant" && pageMode !== "sector-rotation" && pageMode !== "baota-deploy" && pageMode !== "spike-pullback" && (
           <div className="flex items-center gap-2 mb-3">
             <div className="flex items-center border border-border rounded-md overflow-hidden">
               <button
@@ -1029,7 +1031,7 @@ export default function StockTAssistant() {
         )}
         {pageMode === "baota-deploy" ? (<BaotaDeployGuide />) : screenerSubView === "history" && pageMode !== "t-assistant" && pageMode !== "sector-rotation" ? (
           <ScreenerHistoryPanel onSelectStock={handlePanelSelectStock} />
-        ) : pageMode === "screener" ? (<StockScreener onSelectStock={handlePanelSelectStock} />) : pageMode === "intraday-screener" ? (<IntradayScreener onSelectStock={handlePanelSelectStock} />) : pageMode === "sector-rotation" ? (<SectorRotationPanel onSelectStock={handlePanelSelectStock} />) : pageMode === "early-screen" ? (<EarlyTradingScreener onSelectStock={handlePanelSelectStock} />) : pageMode === "low-open" ? (<LowOpenScreener onSelectStock={handlePanelSelectStock} />) : pageMode === "limit-up-pullback" ? (<LimitUpPullbackScreener onSelectStock={handlePanelSelectStock} />) : (
+        ) : pageMode === "screener" ? (<StockScreener onSelectStock={handlePanelSelectStock} />) : pageMode === "intraday-screener" ? (<IntradayScreener onSelectStock={handlePanelSelectStock} />) : pageMode === "sector-rotation" ? (<SectorRotationPanel onSelectStock={handlePanelSelectStock} />) : pageMode === "early-screen" ? (<EarlyTradingScreener onSelectStock={handlePanelSelectStock} />) : pageMode === "low-open" ? (<LowOpenScreener onSelectStock={handlePanelSelectStock} />) : pageMode === "limit-up-pullback" ? (<LimitUpPullbackScreener onSelectStock={handlePanelSelectStock} />) : pageMode === "spike-pullback" ? (<SpikePullbackScreener onSelectStock={handlePanelSelectStock} />) : (
         <>
         {/* Stock Info Bar */}
         <Card className={`mb-4 transition-all ${flashSignal === 'buy' ? 'animate-flash-green' : flashSignal ? 'animate-flash-red' : ''}`}>

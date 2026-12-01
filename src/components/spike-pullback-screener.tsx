@@ -1,0 +1,881 @@
+"use client";
+
+/**
+ * 冲高回落选股面板（Task 67 二期落地）
+ *
+ * 池定义：近 10 个交易日内「盘中最高涨幅 ≥8% 后回落」且事件日收盘未封板的股票，
+ * 与涨停回踩页（封板→回踩）互补成对：
+ *   - 炸板/触板回落 tag（盘中触板未封住）——一期 scripts/zhaban-validate.ts 验证过
+ *     胜率与涨停回落池相当且深回踩样本更多
+ *   - 纯冲高 tag（主板 8%~板下 / 创科 8%~19% 未触板）——强势池候选 + K 线核验
+ *
+ * 口径：事件锚 = 事件日盘中最高价；回落深度/回踩进度相对锚计算；回踩进度 ≥30% 才入池。
+ * 一期回测结论（scripts/zhaban-validate.ts，2026-11-19~11-30 窗口）：炸板池回踩 ≥10%
+ * 首触日收盘入场胜率 89%/均 +7.8%、≥15% 胜率 85%/均 +10.3%，与涨停回落池相当——
+ * 面板据此给出档位提示（小样本横截面，仅作参考不构成买入承诺）。
+ */
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Slider } from "@/components/ui/slider";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import {
+  TrendingDown,
+  RefreshCw,
+  Loader2,
+  AlertCircle,
+  ArrowUpDown,
+  ChevronDown,
+  ChevronRight,
+  Activity,
+  Filter,
+  Download,
+  Zap,
+  Flame,
+  Star,
+  X,
+  Info,
+  Layers,
+  type LucideIcon,
+} from "lucide-react";
+import { cachedFetch, getCachedData, isCacheFresh } from "@/lib/client-cache";
+import { HotConceptsPanel } from "@/components/hot-concepts-panel";
+import type { RecommendScore } from "@/lib/stock-recommend-score";
+import type { RecommendStrategyMeta, RecommendCalibrationMeta } from "@/lib/recommend-meta";
+
+// ── Types (matching /api/stock/spike-pullback response) ──
+
+interface KLineDay {
+  date: string;
+  open: number;
+  close: number;
+  high: number;
+  low: number;
+  changePct: number;
+  volume?: number;
+}
+
+interface SpikeStock {
+  symbol: string;
+  name: string;
+  limitUpDate: string;      // 事件日（冲高回落发生日）
+  limitUpClose: number;     // 冲高点锚 = 事件日盘中最高价
+  preLimitUpClose: number;  // 起冲点 = 事件日前收盘
+  limitUpPct: number;       // 冲高幅度%
+  currentPrice: number;
+  currentChangePct: number;
+  pullbackPct: number;      // 从冲高点回落幅度%
+  approachPct: number;      // 回踩进度%（回吐起冲涨幅比例）
+  daysSinceLimitUp: number; // 距事件日交易日数
+  maxPullbackPct: number;
+  maxPullbackDate: string;
+  touchedBoard: boolean;    // true=炸板/触板回落 false=纯冲高
+  klineSummary: KLineDay[];
+  preTrend?: number;
+  turnover: number;
+  marketCap: number;
+  volumeRatio: number;
+  sector?: string;
+  concept?: string;
+  concepts?: string[];
+  recommendScore?: RecommendScore;
+  recommended?: boolean;
+}
+
+interface SpikeResult {
+  success: boolean;
+  date: string;
+  stocks: SpikeStock[];
+  summary: {
+    totalScanned: number;
+    totalPullback: number;
+    poolWindow?: string;
+    poolDayCounts?: { date: string; zb: number; qs: number }[];
+    notPulledBack?: number;
+    sealedSkipped?: number;
+    noSpike?: number;
+    insufficientApproach?: number;
+    klineFailed?: number;
+    budgetTruncated?: boolean;
+  };
+  timestamp: string;
+  cached?: boolean;
+  error?: string;
+  recommendMeta?: {
+    from: string;
+    dataWindow: string;
+    topConcepts: string[];
+    recommendedCount: number;
+    strategy?: RecommendStrategyMeta;
+    calibration?: RecommendCalibrationMeta;
+  };
+}
+
+// ── localStorage keys ──────────────────────────────────
+const LAST_RESULT_KEY = "spike-pullback-screener-last-result";
+const LAST_SEARCH_KEY = "spike-pullback-screener-last-search";
+const LAST_PAGE_SIZE_KEY = "spike-pullback-screener-last-page-size";
+
+type KindFilter = "all" | "zb" | "surge";
+type SortField = "approachPct" | "pullbackPct" | "daysSince" | "score" | "spikePct" | "changePct";
+
+const SORT_FIELDS: { key: SortField; label: string }[] = [
+  { key: "approachPct", label: "回踩进度" },
+  { key: "pullbackPct", label: "回落深度" },
+  { key: "daysSince", label: "事件新鲜度" },
+  { key: "score", label: "荐股评分" },
+  { key: "spikePct", label: "冲高强度" },
+  { key: "changePct", label: "今日涨幅" },
+];
+
+const PAGE_SIZE_DEFAULT = 20;
+
+// ── Small SVG charts（冲高回落口径：锚=事件日盘中最高价）──
+
+function SpikeSpark({ stock, width = 110, height = 36 }: {
+  stock: SpikeStock;
+  width?: number;
+  height?: number;
+}) {
+  const kline = stock.klineSummary;
+  if (!kline || kline.length < 3) return <span className="text-[10px] text-muted-foreground">无数据</span>;
+  const padding = 2;
+  const refPrices = [stock.preLimitUpClose, stock.limitUpClose, stock.currentPrice];
+  const allPrices = kline.flatMap(d => [d.high, d.low, ...refPrices]);
+  const minP = Math.min(...allPrices);
+  const maxP = Math.max(...allPrices);
+  const range = maxP - minP || 1;
+  const toY = (p: number) => padding + (1 - (p - minP) / range) * (height - 2 * padding);
+  const toX = (i: number) => padding + (i / (kline.length - 1)) * (width - 2 * padding);
+  const evIdx = kline.findIndex(d => d.date.startsWith(stock.limitUpDate));
+  const closePath = kline.map((d, i) => `${i === 0 ? "M" : "L"} ${toX(i)} ${toY(d.close)}`).join(" ");
+  return (
+    <svg width={width} height={height} className="shrink-0 max-w-full" aria-hidden="true">
+      {/* 起冲点（灰虚线） */}
+      <line x1={padding} y1={toY(stock.preLimitUpClose)} x2={width - padding} y2={toY(stock.preLimitUpClose)}
+        stroke="currentColor" strokeWidth="0.5" strokeDasharray="2,2" className="text-muted-foreground/60" />
+      {/* 冲高点锚（红虚线） */}
+      <line x1={padding} y1={toY(stock.limitUpClose)} x2={width - padding} y2={toY(stock.limitUpClose)}
+        stroke="#ef4444" strokeWidth="0.5" strokeDasharray="1,1" opacity="0.5" />
+      {/* 当前价（绿实线，浅） */}
+      <line x1={padding} y1={toY(stock.currentPrice)} x2={width - padding} y2={toY(stock.currentPrice)}
+        stroke="#10b981" strokeWidth="0.5" opacity="0.6" />
+      <path d={closePath} fill="none" stroke="#10b981" strokeWidth="1" />
+      {evIdx >= 0 && <circle cx={toX(evIdx)} cy={toY(kline[evIdx].high)} r="2" fill="#f59e0b" />}
+    </svg>
+  );
+}
+
+function SpikeCandleChart({ stock }: { stock: SpikeStock }) {
+  const kline = stock.klineSummary;
+  if (!kline || kline.length < 2) return <span className="text-xs text-muted-foreground">无K线数据</span>;
+  const width = 250;
+  const height = 130;
+  const padX = 6, padY = 6, labelW = 56;
+  const plotW = width - 2 * padX - labelW;
+  const plotH = height - 2 * padY;
+  const evIdx = kline.findIndex(d => d.date.startsWith(stock.limitUpDate));
+  const allPrices = kline.flatMap(d => [d.high, d.low, stock.preLimitUpClose, stock.currentPrice, stock.limitUpClose]);
+  const minP = Math.min(...allPrices);
+  const maxP = Math.max(...allPrices);
+  const range = maxP - minP || 1;
+  const toY = (p: number) => padY + (1 - (p - minP) / range) * plotH;
+  const slot = plotW / kline.length;
+  const candleW = Math.max(3, slot * 0.6);
+  const rightLabelX = width - padX - 2;
+  const plotRightX = width - padX - labelW;
+  return (
+    <svg width={width} height={height} className="shrink-0 rounded border border-border bg-background" aria-label="事件前后K线">
+      <line x1={padX} y1={toY(stock.preLimitUpClose)} x2={plotRightX} y2={toY(stock.preLimitUpClose)}
+        stroke="#64748b" strokeWidth="0.8" strokeDasharray="3,2" />
+      <text x={rightLabelX} y={toY(stock.preLimitUpClose) - 2} fontSize="7" fill="#64748b" textAnchor="end">
+        起冲 {stock.preLimitUpClose.toFixed(2)}
+      </text>
+      <line x1={padX} y1={toY(stock.limitUpClose)} x2={plotRightX} y2={toY(stock.limitUpClose)}
+        stroke="#ef4444" strokeWidth="0.8" strokeDasharray="2,2" opacity="0.7" />
+      <text x={rightLabelX} y={toY(stock.limitUpClose) - 2} fontSize="7" fill="#ef4444" textAnchor="end">
+        冲高 {stock.limitUpClose.toFixed(2)}
+      </text>
+      <line x1={padX} y1={toY(stock.currentPrice)} x2={plotRightX} y2={toY(stock.currentPrice)}
+        stroke="#10b981" strokeWidth="0.8" opacity="0.8" />
+      <text x={rightLabelX} y={toY(stock.currentPrice) + 8} fontSize="7" fill="#10b981" textAnchor="end">
+        当前 {stock.currentPrice.toFixed(2)}
+      </text>
+      {kline.map((d, i) => {
+        const cx = padX + slot * i + slot / 2;
+        const isUp = d.close >= d.open;
+        const color = isUp ? "#ef4444" : "#10b981";
+        const bodyTop = toY(Math.max(d.open, d.close));
+        const bodyBottom = toY(Math.min(d.open, d.close));
+        const bodyH = Math.max(1, bodyBottom - bodyTop);
+        const isEvent = i === evIdx;
+        return (
+          <g key={i}>
+            <line x1={cx} y1={toY(d.high)} x2={cx} y2={toY(d.low)} stroke={color} strokeWidth="1" />
+            <rect x={cx - candleW / 2} y={bodyTop} width={candleW} height={bodyH}
+              fill={color} opacity={isEvent ? 1 : 0.85} stroke={isEvent ? "#f59e0b" : "none"} strokeWidth={isEvent ? 1 : 0} />
+          </g>
+        );
+      })}
+      {evIdx >= 0 && (
+        <text x={padX + slot * evIdx + slot / 2} y={padY + 8} fontSize="8" fill="#f59e0b" textAnchor="middle">冲高</text>
+      )}
+    </svg>
+  );
+}
+
+// ── Shared small pieces ────────────────────────────────
+
+function SummaryCard({ summary, stocks }: { summary: SpikeResult["summary"]; stocks: SpikeStock[] }) {
+  const total = stocks.length;
+  const zbCount = stocks.filter(s => s.touchedBoard).length;
+  const surgeCount = total - zbCount;
+  const deepPullback = stocks.filter(s => s.approachPct >= 70).length;
+  const dip10Zone = stocks.filter(s => s.pullbackPct >= 10).length;
+  const avgApproach = total > 0 ? stocks.reduce((s, st) => s + st.approachPct, 0) / total : 0;
+  const recCount = stocks.filter(s => s.recommended).length;
+
+  const cards: { icon: LucideIcon; title: string; value: string; subtitle: string; bg: string; fg: string }[] = [
+    {
+      icon: Layers,
+      title: "池源候选",
+      value: String(summary.totalScanned ?? 0),
+      subtitle: `炸板+强势池去重（${summary.poolWindow ?? ""}）`,
+      bg: "bg-red-500/[0.04] border-red-500/15",
+      fg: "text-red-600 dark:text-red-400",
+    },
+    {
+      icon: Filter,
+      title: "入池回落股",
+      value: String(summary.totalPullback ?? 0),
+      subtitle: "冲高≥8%未封板且回踩进度≥30%",
+      bg: "bg-emerald-500/[0.04] border-emerald-500/15",
+      fg: "text-emerald-600 dark:text-emerald-400",
+    },
+    {
+      icon: Flame,
+      title: "炸板/触板",
+      value: String(zbCount),
+      subtitle: `纯冲高 ${surgeCount} 只`,
+      bg: "bg-orange-500/[0.04] border-orange-500/15",
+      fg: "text-orange-600 dark:text-orange-400",
+    },
+    {
+      icon: TrendingDown,
+      title: "深度回踩",
+      value: String(deepPullback),
+      subtitle: "回踩进度 ≥70%",
+      bg: "bg-orange-500/[0.04] border-orange-500/15",
+      fg: "text-orange-600 dark:text-orange-400",
+    },
+    {
+      icon: Activity,
+      title: "回落 ≥10% 档",
+      value: String(dip10Zone),
+      subtitle: `均回踩进度 ${avgApproach.toFixed(0)}%`,
+      bg: "bg-yellow-500/[0.04] border-yellow-500/15",
+      fg: "text-yellow-600 dark:text-yellow-400",
+    },
+    {
+      icon: Star,
+      title: "「荐」标记",
+      value: String(recCount),
+      subtitle: "热点概念 × 回落形态 Top10",
+      bg: "bg-emerald-500/[0.04] border-emerald-500/15",
+      fg: "text-emerald-600 dark:text-emerald-400",
+    },
+  ];
+  return (
+    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      {cards.map((c, i) => {
+        const Icon = c.icon;
+        return (
+          <div key={i} className={`flex flex-col items-center gap-1 px-4 py-3 rounded-lg border ${c.bg}`}>
+            <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
+              <Icon className="w-3.5 h-3.5" />
+              <span>{c.title}</span>
+            </div>
+            <span className={`text-xl font-bold font-mono ${c.fg}`}>{c.value}</span>
+            <span className="text-[11px] text-muted-foreground text-center">{c.subtitle}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** 池子健康度 + 过滤漏斗（Task 65 精神：把「为什么候选池变小」透明化） */
+function PoolHealthBar({ summary }: { summary: SpikeResult["summary"] }) {
+  const funnel: { label: string; value: number | undefined; hint: string }[] = [
+    { label: "池源候选", value: summary.totalScanned, hint: "炸板池+强势池 10 日去重" },
+    { label: "无 ≥8% 冲高", value: summary.noSpike, hint: "强势池口径宽于 8% 冲高，K线核验剔除" },
+    { label: "已封板剔除", value: summary.sealedSkipped, hint: "最近事件已封板 → 属涨停回踩页" },
+    { label: "未回落", value: summary.notPulledBack, hint: "仍在冲高点上方，无回落买点" },
+    { label: "回踩不足", value: summary.insufficientApproach, hint: "回吐 <30% 起冲涨幅" },
+    { label: "K线失败", value: summary.klineFailed, hint: "新浪+东财均失败" },
+  ];
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-muted-foreground">
+      {funnel.map(f => (
+        <TooltipProvider key={f.label} delayDuration={200}>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span className="inline-flex items-center gap-1 cursor-help border-b border-dashed border-border">
+                {f.label}
+                <span className="font-mono text-foreground/80">{f.value ?? "--"}</span>
+              </span>
+            </TooltipTrigger>
+            <TooltipContent className="text-xs max-w-[240px]">{f.hint}</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      ))}
+      {summary.budgetTruncated && (
+        <span className="inline-flex items-center gap-1 text-orange-600 dark:text-orange-400">
+          <AlertCircle className="w-3 h-3" />
+          分析预算内截断：远期候选未全部核验，可点刷新重试
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** 一期回测结论提示（scripts/zhaban-validate.ts，诚实标注小样本） */
+function BacktestHint() {
+  return (
+    <div className="flex items-start gap-2 text-[11px] text-muted-foreground bg-muted/40 border border-border rounded-md px-3 py-2">
+      <Info className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+      <div>
+        一期回测（scripts/zhaban-validate.ts，2026-11-19~11-30 单期窗口）：
+        炸板池<b className="text-foreground">回踩 ≥10% 首触日收盘</b>入场胜率 <b className="text-foreground">89%</b> 均 <b className="text-foreground">+7.8%</b>、
+        <b className="text-foreground">≥15%</b> 胜率 <b className="text-foreground">85%</b> 均 <b className="text-foreground">+10.3%</b>，与涨停回落池相当；
+        追事件日收盘两族皆差——回落买点是等出来的。小样本横截面（右删失），仅作档位参考。
+      </div>
+    </div>
+  );
+}
+
+function RecommendMetaCard({ meta }: { meta: NonNullable<SpikeResult["recommendMeta"]> }) {
+  const s = meta.strategy;
+  const c = meta.calibration;
+  return (
+    <div className="flex flex-wrap items-start gap-x-6 gap-y-2 text-[11px] text-muted-foreground">
+      <span>
+        「荐」依据：预测热点快照 <b className="text-foreground">{meta.from}</b>（{meta.dataWindow}），
+        预测 Top：<b className="text-foreground">{meta.topConcepts.slice(0, 5).join(" / ")}</b>
+        {meta.topConcepts.length > 5 ? " 等" : ""}，本池荐 {meta.recommendedCount} 只
+      </span>
+      {s && (
+        <span>
+          最大赢面回测（{s.generatedOn}）：<b className="text-foreground">{s.entryLabel}</b> × {s.filterLabel}，
+          n={s.stats.n} 胜率 <b className="text-foreground">{(s.stats.winRate * 100).toFixed(0)}%</b> 均 <b className="text-foreground">{s.stats.avgReturn >= 0 ? "+" : ""}{s.stats.avgReturn.toFixed(1)}%</b>
+          {s.entry.startsWith("dip") ? "（涨停池口径，冲高回落池近似参考）" : ""}
+        </span>
+      )}
+      {c && (
+        <span>
+          打分校准（{c.generatedOn}）已应用：Spearman {c.defaultRhoDip?.toFixed(2) ?? "--"} → <b className="text-foreground">{c.bestRhoDip?.toFixed(2) ?? "--"}</b>，
+          调整因子：{c.changedFactors.map(f => `${f.label}×${f.to}`).join("、") || "无"}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function ScoreStars({ score }: { score?: RecommendScore }) {
+  if (!score) return <span className="text-xs text-muted-foreground">--</span>;
+  return (
+    <TooltipProvider delayDuration={150}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span className="inline-flex flex-col items-start cursor-help">
+            <span className="text-[11px] leading-3 tracking-tight text-yellow-600 dark:text-yellow-400">{score.grade}</span>
+            <span className="text-[11px] font-mono text-muted-foreground">{score.total.toFixed(1)}分</span>
+          </span>
+        </TooltipTrigger>
+        <TooltipContent className="text-xs max-w-[280px]">
+          <div className="font-semibold mb-1">概念{score.conceptScore.toFixed(1)} + 形态{score.patternScore.toFixed(1)}（池内第{score.rank}名）</div>
+          {score.reasons.slice(0, 6).map((r, i) => <div key={i}>{r}</div>)}
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  );
+}
+
+function KindBadge({ touchedBoard }: { touchedBoard: boolean }) {
+  return touchedBoard ? (
+    <Badge variant="outline" className="text-[10px] h-4 px-1 bg-orange-500/10 text-orange-600 dark:text-orange-400 border-orange-500/25">炸板</Badge>
+  ) : (
+    <Badge variant="outline" className="text-[10px] h-4 px-1 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/25">冲高</Badge>
+  );
+}
+
+/** 回踩档位提示（对照一期回测 dip10/15 的正收益档） */
+function DipZoneBadge({ pullbackPct }: { pullbackPct: number }) {
+  if (pullbackPct >= 15) {
+    return <Badge variant="outline" className="text-[10px] h-4 px-1 bg-yellow-500/10 text-yellow-600 dark:text-yellow-400 border-yellow-500/25">≥15%档</Badge>;
+  }
+  if (pullbackPct >= 10) {
+    return <Badge variant="outline" className="text-[10px] h-4 px-1 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/25">≥10%档</Badge>;
+  }
+  return null;
+}
+
+function ApproachBar({ pct }: { pct: number }) {
+  const clamped = Math.min(Math.max(pct, 0), 100);
+  return (
+    <div className="flex items-center gap-1.5 min-w-[76px]">
+      <div className="h-1.5 flex-1 rounded-full bg-muted overflow-hidden" aria-hidden="true">
+        <div className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-yellow-500" style={{ width: `${clamped}%` }} />
+      </div>
+      <span className="text-xs font-mono tabular-nums w-9 text-right">{pct.toFixed(0)}%</span>
+    </div>
+  );
+}
+
+function LoadingSkeleton() {
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        {Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-20 rounded-lg" />)}
+      </div>
+      <Skeleton className="h-12 rounded-lg" />
+      <Skeleton className="h-96 rounded-lg" />
+    </div>
+  );
+}
+
+// ── Main component ─────────────────────────────────────
+
+export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symbol: string) => void }) {
+  const [result, setResult] = useState<SpikeResult | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [lastFetchTime, setLastFetchTime] = useState("");
+  const [isFromCache, setIsFromCache] = useState(false);
+
+  const [searchTerm, setSearchTerm] = useState("");
+  const [kindFilter, setKindFilter] = useState<KindFilter>("all");
+  const [minPullback, setMinPullback] = useState(0);
+  const [recommendedOnly, setRecommendedOnly] = useState(false);
+  const [selectedConcept, setSelectedConcept] = useState<string | null>(null);
+  const [sortField, setSortField] = useState<SortField>("approachPct");
+  const [sortAsc, setSortAsc] = useState(false);
+  const [expandedSymbol, setExpandedSymbol] = useState<string | null>(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(PAGE_SIZE_DEFAULT);
+  const isFirstRender = useRef(true);
+
+  const cacheKey = "spike-pullback-screener";
+
+  // 恢复上次结果与 UI 状态
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(LAST_RESULT_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as SpikeResult;
+        if (parsed?.success) { setResult(parsed); setIsFromCache(true); }
+      }
+      setSearchTerm(localStorage.getItem(LAST_SEARCH_KEY) ?? "");
+      setPageSize(Number(localStorage.getItem(LAST_PAGE_SIZE_KEY)) || PAGE_SIZE_DEFAULT);
+    } catch {}
+  }, []);
+
+  const fetchData = useCallback(async (forceRefresh = false) => {
+    const cachedResult = getCachedData<SpikeResult>(cacheKey);
+    const hasFreshCache = cachedResult && isCacheFresh(cacheKey, 600_000);
+    if (!hasFreshCache || forceRefresh) {
+      if (forceRefresh) setRefreshing(true);
+      setLoading(true);
+    } else {
+      setResult(cachedResult);
+      setIsFromCache(true);
+    }
+    setError(null);
+    try {
+      const data: SpikeResult = await cachedFetch<SpikeResult>(
+        cacheKey,
+        async () => {
+          const res = await fetch(`/api/stock/spike-pullback${forceRefresh ? "?refresh=1" : ""}`);
+          if (!res.ok) throw new Error("冲高回落分析失败");
+          return res.json();
+        },
+        forceRefresh ? 0 : 600_000
+      );
+      if (data.success) {
+        setResult(data);
+        setLastFetchTime(new Date().toLocaleTimeString("zh-CN"));
+        setIsFromCache(Boolean(data.cached));
+        try { localStorage.setItem(LAST_RESULT_KEY, JSON.stringify(data)); } catch {}
+      } else {
+        setError(data.error || "冲高回落分析失败");
+      }
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "网络错误");
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => { fetchData(); }, [fetchData]);
+
+  useEffect(() => {
+    if (isFirstRender.current) { isFirstRender.current = false; return; }
+    setCurrentPage(1);
+  }, [searchTerm, kindFilter, minPullback, recommendedOnly, selectedConcept, sortField, sortAsc]);
+
+  useEffect(() => {
+    try { localStorage.setItem(LAST_SEARCH_KEY, searchTerm); } catch {}
+  }, [searchTerm]);
+
+  useEffect(() => {
+    try { localStorage.setItem(LAST_PAGE_SIZE_KEY, String(pageSize)); } catch {}
+  }, [pageSize]);
+
+  // ── 过滤 + 排序 ─────────────────────────────────────
+  const filteredStocks = useMemo(() => {
+    let list = result?.stocks ?? [];
+    const term = searchTerm.trim().toLowerCase();
+    if (term) list = list.filter(s => s.symbol.includes(term) || s.name.toLowerCase().includes(term));
+    if (kindFilter === "zb") list = list.filter(s => s.touchedBoard);
+    if (kindFilter === "surge") list = list.filter(s => !s.touchedBoard);
+    if (minPullback > 0) list = list.filter(s => s.pullbackPct >= minPullback);
+    if (recommendedOnly) list = list.filter(s => s.recommended);
+    if (selectedConcept) {
+      list = list.filter(s =>
+        s.concept === selectedConcept || (s.concepts ?? []).includes(selectedConcept)
+      );
+    }
+    const dir = sortAsc ? 1 : -1;
+    const val = (s: SpikeStock): number => {
+      switch (sortField) {
+        case "approachPct": return s.approachPct;
+        case "pullbackPct": return s.pullbackPct;
+        case "daysSince": return -s.daysSinceLimitUp; // 新鲜事件在前
+        case "score": return s.recommendScore?.total ?? -1;
+        case "spikePct": return s.limitUpPct;
+        case "changePct": return s.currentChangePct;
+      }
+    };
+    return [...list].sort((a, b) => (val(a) - val(b)) * dir);
+  }, [result, searchTerm, kindFilter, minPullback, recommendedOnly, selectedConcept, sortField, sortAsc]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredStocks.length / pageSize));
+  const page = Math.min(currentPage, totalPages);
+  const pageStocks = filteredStocks.slice((page - 1) * pageSize, page * pageSize);
+
+  const handleCsvExport = useCallback(() => {
+    const header = ["代码", "名称", "来源", "事件日", "冲高幅度%", "冲高点", "起冲点", "现价", "今日涨幅%", "回落深度%", "回踩进度%", "距事件日", "最大回落%", "概念", "换手%", "量比", "市值(亿)", "评分", "星级", "荐"];
+    const rows = filteredStocks.map(s => [
+      s.symbol, s.name, s.touchedBoard ? "炸板" : "冲高", s.limitUpDate,
+      s.limitUpPct.toFixed(2), s.limitUpClose.toFixed(2), s.preLimitUpClose.toFixed(2),
+      s.currentPrice.toFixed(2), s.currentChangePct.toFixed(2),
+      s.pullbackPct.toFixed(2), s.approachPct.toFixed(0), String(s.daysSinceLimitUp),
+      s.maxPullbackPct.toFixed(2), (s.concepts ?? []).join("|"),
+      s.turnover.toFixed(2), s.volumeRatio.toFixed(2), s.marketCap.toFixed(1),
+      s.recommendScore ? s.recommendScore.total.toFixed(1) : "", s.recommendScore?.grade ?? "",
+      s.recommended ? "是" : "否",
+    ]);
+    const csv = "\uFEFF" + [header, ...rows].map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `冲高回落选股_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, [filteredStocks]);
+
+  const summary = result?.summary;
+  const meta = result?.recommendMeta;
+
+  return (
+    <div className="flex flex-col gap-4">
+      {/* 标题栏 */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <h2 className="text-base font-semibold flex items-center gap-1.5">
+            <TrendingDown className="w-4 h-4 text-orange-500" />
+            冲高回落选股
+            <Badge variant="outline" className="text-[10px] h-4 px-1 bg-orange-500/10 text-orange-600 dark:text-orange-400 border-orange-500/25">冲高≥8%·未封板·已回落</Badge>
+          </h2>
+          <span className="text-xs text-muted-foreground">
+            近 10 个交易日 · 锚=事件日盘中最高价 · 与涨停回踩（封板池）互补
+            {lastFetchTime && ` · 更新于 ${lastFetchTime}${isFromCache ? "（缓存）" : ""}`}
+          </span>
+        </div>
+        <Button variant="outline" size="sm" className="h-8 text-xs gap-1.5" onClick={() => fetchData(true)} disabled={refreshing || loading}>
+          {refreshing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+          刷新
+        </Button>
+      </div>
+
+      {loading && !result ? (
+        <LoadingSkeleton />
+      ) : error && !result ? (
+        <Card>
+          <CardContent className="p-8 flex flex-col items-center gap-3 text-center">
+            <AlertCircle className="w-10 h-10 text-destructive" />
+            <div className="text-sm text-muted-foreground max-w-md">{error}</div>
+            <Button variant="outline" size="sm" onClick={() => fetchData(true)} className="gap-1.5">
+              <RefreshCw className="w-3.5 h-3.5" /> 重试
+            </Button>
+          </CardContent>
+        </Card>
+      ) : (
+        <>
+          {/* 池子概览 */}
+          {summary && <SummaryCard summary={summary} stocks={result?.stocks ?? []} />}
+          {summary && <PoolHealthBar summary={summary} />}
+          <BacktestHint />
+
+          {/* 荐标依据 */}
+          {meta && (
+            <Card className="border-dashed">
+              <CardContent className="p-3">
+                <RecommendMetaCard meta={meta} />
+              </CardContent>
+            </Card>
+          )}
+
+          {/* 筛选栏 */}
+          <div className="flex flex-wrap items-center gap-3 px-1">
+            <div className="relative w-44 sm:w-56">
+              <Input value={searchTerm} onChange={e => setSearchTerm(e.target.value)} placeholder="搜索代码/名称..." className="h-8 text-xs pr-7" />
+              {searchTerm && (
+                <button onClick={() => setSearchTerm("")} aria-label="清空搜索" className="absolute right-2 top-1/2 -translate-y-1/2">
+                  <X className="w-3 h-3 text-muted-foreground" />
+                </button>
+              )}
+            </div>
+            <div className="flex items-center border border-border rounded-md overflow-hidden">
+              {([["all", "全部"], ["zb", "炸板"], ["surge", "纯冲高"]] as [KindFilter, string][]).map(([k, label]) => (
+                <button key={k} onClick={() => setKindFilter(k)}
+                  className={`px-2.5 py-1 text-xs font-medium transition-colors ${kindFilter === k ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-2 w-44">
+              <span className="text-xs text-muted-foreground whitespace-nowrap">回落≥{minPullback}%</span>
+              <Slider value={[minPullback]} min={0} max={30} step={1} onValueChange={(v) => setMinPullback(v[0] ?? 0)} className="flex-1" aria-label="最小回落深度" />
+            </div>
+            <label className="flex items-center gap-1.5 text-xs cursor-pointer select-none">
+              <input type="checkbox" checked={recommendedOnly} onChange={e => setRecommendedOnly(e.target.checked)} className="accent-primary" />
+              只看「荐」
+            </label>
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs text-muted-foreground">排序</span>
+              <select value={sortField} onChange={e => setSortField(e.target.value as SortField)}
+                className="h-8 text-xs rounded-md border border-border bg-background px-2" aria-label="排序字段">
+                {SORT_FIELDS.map(f => <option key={f.key} value={f.key}>{f.label}</option>)}
+              </select>
+              <Button variant="ghost" size="sm" className="h-7 w-7 p-0" onClick={() => setSortAsc(v => !v)} aria-label="切换升降序">
+                <ArrowUpDown className="w-3.5 h-3.5" />
+              </Button>
+            </div>
+            <div className="ml-auto flex items-center gap-2">
+              <select value={pageSize} onChange={e => setPageSize(Number(e.target.value))}
+                className="h-8 text-xs rounded-md border border-border bg-background px-2" aria-label="每页条数">
+                {[20, 50, 100].map(n => <option key={n} value={n}>{n} 条/页</option>)}
+              </select>
+              <Button variant="outline" size="sm" className="h-8 text-xs gap-1.5" onClick={handleCsvExport} disabled={filteredStocks.length === 0}>
+                <Download className="w-3.5 h-3.5" /> 导出CSV
+              </Button>
+            </div>
+          </div>
+
+          {/* 概念联动提示 */}
+          {selectedConcept && (
+            <div className="flex items-center gap-2 text-xs">
+              <span className="text-muted-foreground">概念筛选：</span>
+              <Badge variant="outline" className="gap-1 bg-orange-500/10 text-orange-600 dark:text-orange-400 border-orange-500/25">
+                {selectedConcept}
+                <button onClick={() => setSelectedConcept(null)} aria-label="取消概念筛选"><X className="w-3 h-3" /></button>
+              </Badge>
+            </div>
+          )}
+
+          {/* 股票表格 */}
+          <Card>
+            <CardContent className="p-0">
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="hover:bg-transparent">
+                      <TableHead className="w-[110px] text-xs">代码 / 名称</TableHead>
+                      <TableHead className="text-xs hidden md:table-cell">概念</TableHead>
+                      <TableHead className="text-xs">事件日</TableHead>
+                      <TableHead className="text-xs text-right">冲高</TableHead>
+                      <TableHead className="text-xs text-right">现价</TableHead>
+                      <TableHead className="text-xs text-right">回落</TableHead>
+                      <TableHead className="text-xs">回踩进度</TableHead>
+                      <TableHead className="text-xs text-right hidden sm:table-cell">距事件</TableHead>
+                      <TableHead className="text-xs hidden lg:table-cell text-right">换手/量比</TableHead>
+                      <TableHead className="text-xs">评分</TableHead>
+                      <TableHead className="text-xs hidden sm:table-cell">走势</TableHead>
+                      <TableHead className="w-8"></TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {loading && pageStocks.length === 0 ? (
+                      <TableRow><TableCell colSpan={12} className="py-10 text-center text-sm text-muted-foreground"><Loader2 className="w-5 h-5 animate-spin inline mr-2" />分析中，最长约 1 分钟...</TableCell></TableRow>
+                    ) : pageStocks.length === 0 ? (
+                      <TableRow><TableCell colSpan={12} className="py-10 text-center text-sm text-muted-foreground">
+                        没有符合条件的冲高回落股（当前筛选：{kindFilter === "all" ? "全部" : kindFilter === "zb" ? "炸板" : "纯冲高"} · 回落≥{minPullback}%{recommendedOnly ? " · 只看荐" : ""}）
+                      </TableCell></TableRow>
+                    ) : pageStocks.map(s => {
+                      const expanded = expandedSymbol === s.symbol;
+                      return (
+                        <React.Fragment key={s.symbol}>
+                          <TableRow className="cursor-pointer" onClick={() => setExpandedSymbol(expanded ? null : s.symbol)}>
+                            <TableCell className="py-2">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <button
+                                  onClick={(e) => { e.stopPropagation(); onSelectStock?.(s.symbol); }}
+                                  className="font-mono text-xs font-medium text-foreground hover:underline"
+                                  title="在主图打开"
+                                >{s.symbol}</button>
+                                <span className="text-xs text-muted-foreground">{s.name}</span>
+                                <KindBadge touchedBoard={s.touchedBoard} />
+                                {s.recommended && (
+                                  <Badge className="text-[10px] h-4 px-1 bg-primary text-primary-foreground">荐</Badge>
+                                )}
+                              </div>
+                              <div className="md:hidden text-[10px] text-muted-foreground mt-0.5">{s.concept || s.sector || "--"}</div>
+                            </TableCell>
+                            <TableCell className="py-2 hidden md:table-cell">
+                              <TooltipProvider delayDuration={150}>
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <button
+                                      onClick={(e) => { e.stopPropagation(); setSelectedConcept(s.concept ?? null); }}
+                                      className="text-xs text-muted-foreground hover:text-foreground hover:underline max-w-[140px] truncate block"
+                                    >{s.concept || "--"}</button>
+                                  </TooltipTrigger>
+                                  <TooltipContent className="text-xs">{(s.concepts ?? []).join(" · ") || "--"}</TooltipContent>
+                                </Tooltip>
+                              </TooltipProvider>
+                            </TableCell>
+                            <TableCell className="py-2">
+                              <div className="text-xs font-mono">{s.limitUpDate.slice(5)}</div>
+                              <div className="text-[10px] text-muted-foreground">距{s.daysSinceLimitUp}日</div>
+                            </TableCell>
+                            <TableCell className="py-2 text-right">
+                              <div className="text-xs font-mono text-orange-600 dark:text-orange-400">+{s.limitUpPct.toFixed(1)}%</div>
+                              <div className="text-[10px] text-muted-foreground font-mono">{s.limitUpClose.toFixed(2)}</div>
+                            </TableCell>
+                            <TableCell className="py-2 text-right">
+                              <div className={`text-xs font-mono font-medium ${s.currentChangePct >= 0 ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400"}`}>
+                                {s.currentPrice.toFixed(2)}
+                              </div>
+                              <div className={`text-[10px] font-mono ${s.currentChangePct >= 0 ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400"}`}>
+                                {s.currentChangePct >= 0 ? "+" : ""}{s.currentChangePct.toFixed(2)}%
+                              </div>
+                            </TableCell>
+                            <TableCell className="py-2 text-right">
+                              <div className="text-xs font-mono">{s.pullbackPct.toFixed(1)}%</div>
+                              <div className="mt-0.5"><DipZoneBadge pullbackPct={s.pullbackPct} /></div>
+                            </TableCell>
+                            <TableCell className="py-2"><ApproachBar pct={s.approachPct} /></TableCell>
+                            <TableCell className="py-2 text-right hidden sm:table-cell">
+                              <span className="text-xs font-mono">{s.daysSinceLimitUp}日</span>
+                              <div className="text-[10px] text-muted-foreground">峰-{s.maxPullbackPct.toFixed(0)}%</div>
+                            </TableCell>
+                            <TableCell className="py-2 text-right hidden lg:table-cell">
+                              <div className="text-xs font-mono text-muted-foreground">
+                                {s.turnover > 0 ? `${s.turnover.toFixed(1)}%` : "--"} / {s.volumeRatio > 0 ? `${s.volumeRatio.toFixed(1)}` : "--"}
+                              </div>
+                              <div className="text-[10px] text-muted-foreground">{s.marketCap > 0 ? `${s.marketCap.toFixed(0)}亿` : "--"}</div>
+                            </TableCell>
+                            <TableCell className="py-2"><ScoreStars score={s.recommendScore} /></TableCell>
+                            <TableCell className="py-2 hidden sm:table-cell"><SpikeSpark stock={s} /></TableCell>
+                            <TableCell className="py-2">
+                              {expanded ? <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" /> : <ChevronRight className="w-3.5 h-3.5 text-muted-foreground" />}
+                            </TableCell>
+                          </TableRow>
+                          {expanded && (
+                            <TableRow key={`${s.symbol}-detail`} className="hover:bg-transparent">
+                              <TableCell colSpan={12} className="p-0">
+                                <div className="px-4 py-4 bg-muted/30 border-t border-border flex flex-col md:flex-row gap-4">
+                                  <div className="shrink-0"><SpikeCandleChart stock={s} /></div>
+                                  <div className="flex-1 min-w-0 flex flex-col gap-2 text-xs">
+                                    <div className="flex flex-wrap gap-x-5 gap-y-1 text-muted-foreground">
+                                      <span>事件：<b className="text-foreground">{s.limitUpDate}</b> 冲高 <b className="text-orange-600 dark:text-orange-400">+{s.limitUpPct.toFixed(1)}%</b>（{s.preLimitUpClose.toFixed(2)} → {s.limitUpClose.toFixed(2)}）</span>
+                                      <span>现价 <b className="text-foreground">{s.currentPrice.toFixed(2)}</b>，距锚回落 <b className="text-foreground">{s.pullbackPct.toFixed(1)}%</b></span>
+                                      <span>事件后最大回落 <b className="text-foreground">{s.maxPullbackPct.toFixed(1)}%</b>{s.maxPullbackDate && `（${s.maxPullbackDate.slice(5)}）`}</span>
+                                      {typeof s.preTrend === "number" && (
+                                        <span>事件前趋势：<b className="text-foreground">{s.preTrend === 2 ? "多头排列" : s.preTrend === 1 ? "MA10>MA20" : "非多头"}</b></span>
+                                      )}
+                                      {s.sector && <span>行业：{s.sector}</span>}
+                                    </div>
+                                    {s.concepts && s.concepts.length > 0 && (
+                                      <div className="flex flex-wrap gap-1">
+                                        {s.concepts.map(c => (
+                                          <Badge key={c} variant="outline" className="text-[10px] h-4 px-1 cursor-pointer hover:bg-accent"
+                                            onClick={() => setSelectedConcept(c)}>{c}</Badge>
+                                        ))}
+                                      </div>
+                                    )}
+                                    {s.recommendScore && s.recommendScore.reasons.length > 0 && (
+                                      <div className="flex flex-col gap-0.5 text-[11px] text-muted-foreground">
+                                        <span className="font-medium text-foreground">打分依据（概念{ s.recommendScore.conceptScore.toFixed(1) } + 形态{ s.recommendScore.patternScore.toFixed(1) } = {s.recommendScore.total.toFixed(1)}）</span>
+                                        {s.recommendScore.reasons.map((r, i) => <div key={i}>{r}</div>)}
+                                        {s.recommendScore.hits.length > 0 && <div className="text-emerald-600 dark:text-emerald-400">命中热点：{s.recommendScore.hits.join("、")}</div>}
+                                      </div>
+                                    )}
+                                    {!s.recommendScore && (
+                                      <div className="text-[11px] text-muted-foreground">无荐股评分（预测热点快照不可用或已过期）</div>
+                                    )}
+                                  </div>
+                                </div>
+                              </TableCell>
+                            </TableRow>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* 分页 */}
+          {filteredStocks.length > 0 && (
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span>共 {filteredStocks.length} 只 · 第 {page}/{totalPages} 页</span>
+              <div className="flex items-center gap-1">
+                <Button variant="outline" size="sm" className="h-7 text-xs" disabled={page <= 1} onClick={() => setCurrentPage(p => Math.max(1, p - 1))}>上一页</Button>
+                <Button variant="outline" size="sm" className="h-7 text-xs" disabled={page >= totalPages} onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}>下一页</Button>
+              </div>
+            </div>
+          )}
+
+          {/* 近 8 日热点概念（联动筛选） */}
+          <HotConceptsPanel
+            selectedConcept={selectedConcept}
+            onSelectConcept={setSelectedConcept}
+          />
+        </>
+      )}
+    </div>
+  );
+}

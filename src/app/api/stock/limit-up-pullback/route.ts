@@ -1,6 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import fs from "node:fs";
-import path from "node:path";
 import {
   fetchTradeDates,
   fetchZTPool,
@@ -12,14 +10,18 @@ import {
   type KLineDay,
   type PoolCandidate,
 } from "@/lib/pullback-pipeline";
-import { loadForecastSnapshot, snapshotFresh, type ForecastSnapshot } from "@/lib/concept-forecast";
+import { loadForecastSnapshot, snapshotFresh } from "@/lib/concept-forecast";
 import {
   scoreStocks,
   isRecommended,
-  RECOMMEND_FACTOR_LABELS,
   type RecommendScore,
-  type RecommendMultipliers,
 } from "@/lib/stock-recommend-score";
+import {
+  loadStrategyBest,
+  loadScoreCalibration,
+  type RecommendStrategyMeta,
+  type RecommendCalibrationMeta,
+} from "@/lib/recommend-meta";
 
 export const dynamic = "force-dynamic";
 
@@ -63,142 +65,6 @@ interface PullbackResult {
     strategy?: RecommendStrategyMeta; // 最大赢面回测（Task 62，strategy-optimizer.ts 产出）
     calibration?: RecommendCalibrationMeta; // 打分模型校准（Task 64，score-calibrate.ts 产出）
   };
-}
-
-/** 打分模型校准元数据（scripts/score-calibrate.ts 网格寻优落盘，Task 64） */
-export interface RecommendCalibrationMeta {
-  generatedOn: string;   // 校准运行日
-  asOf: string;          // 收益衡量终点
-  adopted: boolean;      // 是否采用校准权重（三条判据全过才 true）
-  changedFactors: { factor: string; label: string; to: number }[]; // 被调权重因子
-  defaultRhoDip: number | null;  // 默认权重回踩语境 Spearman
-  bestRhoDip: number | null;     // 校准后回踩语境 Spearman
-  defaultListAvgDipRet: number;  // 默认荐名单回踩均涨
-  bestListAvgDipRet: number;     // 校准后荐名单回踩均涨
-  dipRows: number;       // 回踩语境样本数
-  ablation: {            // 子项消融摘要（前端动态渲染发现）
-    factor: string; label: string;
-    rhoDip: number | null;       // 回踩语境 Spearman
-    avgRetNonzero: number;       // 有信号组均涨
-    avgRetZero: number;          // 无信号组均涨
-    nNonzero: number; nZero: number;
-  }[];
-  note: string;
-}
-
-/** 最大赢面策略元数据（scripts/strategy-optimizer.ts 网格优选落盘，Task 62） */
-export interface RecommendStrategyMeta {
-  entry: string;           // 入场方式 key（dip20/shrink/...，前端据此给出逐股买点提示）
-  entryLabel: string;      // 入场方式文案
-  filterLabel: string;     // 过滤条件文案
-  generatedOn: string;     // 回测生成日
-  asOf: string;            // 收益衡量终点（最新K线日期，K线口径滞后实时一天）
-  stats: {
-    n: number;
-    winRate: number;       // 0-1
-    avgReturn: number;     // %
-    medianReturn: number;  // %
-  };
-  note: string;
-}
-
-/** 读最大赢面策略落盘（.cache 运行时优先，data/ 入库兜底——容器重启后仍可用）；
- *  generatedOn 距今 > 7 天视为过期（回测口径随池轮动，陈旧参数不再展示） */
-function loadStrategyBest(): RecommendStrategyMeta | null {
-  for (const p of [
-    path.join(process.cwd(), ".cache", "strategy-best.json"),
-    path.join(process.cwd(), "data", "strategy-best.json"),
-  ]) {
-    try {
-      if (!fs.existsSync(p)) continue;
-      const j = JSON.parse(fs.readFileSync(p, "utf8")) as {
-        generatedOn?: string; asOf?: string; note?: string;
-        chosen?: { entry: string; entryLabel: string; filterLabel: string; n: number; winRate: number; avgReturn: number; medianReturn: number };
-      };
-      if (!j?.chosen || typeof j.chosen.winRate !== "number" || !j.generatedOn) continue;
-      const gen = new Date(`${j.generatedOn}T12:00:00+08:00`).getTime();
-      if (!Number.isFinite(gen) || (Date.now() - gen) / 86_400_000 > 7) continue;
-      return {
-        entry: j.chosen.entry,
-        entryLabel: j.chosen.entryLabel,
-        filterLabel: j.chosen.filterLabel,
-        generatedOn: j.generatedOn,
-        asOf: j.asOf ?? "",
-        stats: {
-          n: j.chosen.n ?? 0,
-          winRate: j.chosen.winRate,
-          avgReturn: j.chosen.avgReturn,
-          medianReturn: j.chosen.medianReturn,
-        },
-        note: j.note ?? "",
-      };
-    } catch {
-      // 单文件损坏不影响另一个路径的尝试
-    }
-  }
-  return null;
-}
-
-/** 读打分模型校准落盘（.cache 优先 / data 兑底，Task 64）；
- *  仅返回 adopted=true 且 7 天内的校准——否则返回 null（用默认手工权重）。
- *  校准脚本未跑/未通过判据时不影响打分主流程。 */
-function loadScoreCalibration(): {
-  tuning: { multipliers: RecommendMultipliers; scale: number };
-  meta: RecommendCalibrationMeta;
-} | null {
-  for (const p of [
-    path.join(process.cwd(), ".cache", "score-calibration.json"),
-    path.join(process.cwd(), "data", "score-calibration.json"),
-  ]) {
-    try {
-      if (!fs.existsSync(p)) continue;
-      const j = JSON.parse(fs.readFileSync(p, "utf8")) as {
-        generatedOn?: string; asOf?: string; adopted?: boolean; note?: string; dipRows?: number;
-        ablation?: { factor: string; rhoDip: number | null }[];
-        default?: { rhoDip: number | null; listAvgDipRet: number };
-        best?: {
-          multipliers?: RecommendMultipliers; scale?: number;
-          rhoDip: number | null; listAvgDipRet: number;
-          changed?: { factor: string; from: number; to: number }[];
-        };
-      };
-      if (!j?.adopted || !j.best?.multipliers || !j.generatedOn) continue;
-      const gen = new Date(`${j.generatedOn}T12:00:00+08:00`).getTime();
-      if (!Number.isFinite(gen) || (Date.now() - gen) / 86_400_000 > 7) continue;
-      const scale = typeof j.best.scale === "number" && j.best.scale > 0 ? j.best.scale : 1;
-      return {
-        tuning: { multipliers: j.best.multipliers, scale },
-        meta: {
-          generatedOn: j.generatedOn,
-          asOf: j.asOf ?? "",
-          adopted: true,
-          changedFactors: (j.best.changed ?? []).map(c => ({
-            factor: c.factor,
-            label: RECOMMEND_FACTOR_LABELS[c.factor as keyof typeof RECOMMEND_FACTOR_LABELS] ?? c.factor,
-            to: c.to,
-          })),
-          defaultRhoDip: j.default?.rhoDip ?? null,
-          bestRhoDip: j.best.rhoDip ?? null,
-          defaultListAvgDipRet: j.default?.listAvgDipRet ?? NaN,
-          bestListAvgDipRet: j.best.listAvgDipRet ?? NaN,
-          dipRows: j.dipRows ?? 0,
-          ablation: (j.ablation ?? []).map(a => ({
-            factor: a.factor,
-            label: RECOMMEND_FACTOR_LABELS[a.factor as keyof typeof RECOMMEND_FACTOR_LABELS] ?? a.factor,
-            rhoDip: a.rhoDip,
-            avgRetNonzero: a.avgRetNonzero,
-            avgRetZero: a.avgRetZero,
-            nNonzero: a.nNonzero,
-            nZero: a.nZero,
-          })),
-          note: j.note ?? "",
-        },
-      };
-    } catch {
-      // 单文件损坏不影响另一个路径的尝试
-    }
-  }
-  return null;
 }
 
 interface PullbackStock {
@@ -523,15 +389,21 @@ export async function GET(request: NextRequest) {
       if (snap && snapshotFresh(snap)) {
         // Task 64：打分模型校准（score-calibrate.ts 网格寻优 adopted 且 7 天内 → 应用校准权重，
         // 否则用默认手工权重）；scale 已把满分重标定回 21 刻度，9 分底线/★评级不变。
+        // KBarLite.volume 必填而 KLineDay.volume 可选 → 打分输入用归一化副本（荐标回写按
+        // symbol 查找原对象，副本不影响主数据；顺带消除存量类型错位）。
         const cal = loadScoreCalibration();
         const scored = scoreStocks(
-          pullbackStocks,
+          pullbackStocks.map(s => ({
+            ...s,
+            klineSummary: s.klineSummary.map(b => ({ ...b, volume: b.volume ?? 0 })),
+          })),
           snap.topConcepts,
           cal ? { multipliers: cal.tuning.multipliers, scale: cal.tuning.scale } : undefined,
         );
         let recCount = 0;
         for (const r of scored) {
-          const target = r.input as PullbackStock;
+          const target = pullbackStocks.find(s => s.symbol === r.input.symbol);
+          if (!target) continue;
           const rec = isRecommended(r.score);
           if (rec) recCount++;
           target.recommendScore = r.score;

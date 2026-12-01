@@ -128,6 +128,56 @@ export async function fetchZTPool(dateCompact: string): Promise<{ code: string; 
   return out;
 }
 
+// ── Helper: EM 炸板股池 (board-touched-but-failed pool) for one date ──
+// push2ex 同族接口：当日盘中触板但收盘未封住的股票 = 「冲高回落」最纯的现成子集
+// （Task 67 一期 scripts/zhaban-validate.ts 验证过：炸板回落池胜率与涨停回落池相当）。
+// 字段与涨停池同形：c=代码 n=名称 p=现价 ztp=涨停价 zdp=涨跌幅 zbc=炸板次数 zf=振幅 hybk=行业。
+export async function fetchZBPool(dateCompact: string): Promise<{ code: string; name: string; sector?: string }[]> {
+  const url = `http://push2ex.eastmoney.com/getTopicZBPool?ut=7eea3edcaed734bea9cbfc24409ed989&dpt=wz.ztzt&Pageindex=0&pagesize=1000&sort=fbt%3Aasc&date=${dateCompact}`;
+  const json = await emRawJson(url, 2, 8000);
+  const pool = json?.data?.pool;
+  if (!Array.isArray(pool)) return [];
+
+  const out: { code: string; name: string; sector?: string }[] = [];
+  for (const item of pool) {
+    const code = String(item?.c || "");
+    const name = String(item?.n || "");
+    if (!/^\d{6}$/.test(code)) continue;
+    // 北交所（920/43/83/87）与 B 股不在口径内（与涨停池一致）
+    if (code.startsWith("8") || code.startsWith("4") || code.startsWith("9")) continue;
+    if (name.includes("ST")) continue;
+    const sector = String(item?.hybk || "").trim();
+    out.push({ code, name, sector: sector || undefined });
+  }
+  return out;
+}
+
+// ── Helper: EM 强势股池 (strong pool) for one date ──
+// 「≥8% 未触板冲高」候选的便宜来源：强势池包含当日盘中强势但未封板的大批股票
+// （2026-11-30 实测 266 只，其中 103 只既不在涨停池也不在炸板池 = 纯强势候选）。
+// ⚠ 接口怪癖（实测）：sort=fbt:asc 会返回 rc=0 但 pool=[]（空池），必须用
+//   sort=zdp:desc（按涨跌幅降序）才有数据——与涨停/炸板池的参数习惯不同，勿"统一"。
+// 强势池口径较宽（部分成员当日收盘涨幅 <5%），真正的「冲高 ≥8%」由主流程用 K 线
+// 盘中最高价逐股核验，本函数只做候选生成与同族过滤。
+export async function fetchQSPool(dateCompact: string): Promise<{ code: string; name: string; sector?: string }[]> {
+  const url = `http://push2ex.eastmoney.com/getTopicQSPool?ut=7eea3edcaed734bea9cbfc24409ed989&dpt=wz.ztzt&Pageindex=0&pagesize=1000&sort=zdp%3Adesc&date=${dateCompact}`;
+  const json = await emRawJson(url, 2, 8000);
+  const pool = json?.data?.pool;
+  if (!Array.isArray(pool)) return [];
+
+  const out: { code: string; name: string; sector?: string }[] = [];
+  for (const item of pool) {
+    const code = String(item?.c || "");
+    const name = String(item?.n || "");
+    if (!/^\d{6}$/.test(code)) continue;
+    if (code.startsWith("8") || code.startsWith("4") || code.startsWith("9")) continue;
+    if (name.includes("ST")) continue;
+    const sector = String(item?.hybk || "").trim();
+    out.push({ code, name, sector: sector || undefined });
+  }
+  return out;
+}
+
 // ── Helper: compute per-day changePct from closes (sina kline lacks it) ──
 export function withChangePct(days: KLineDay[]): KLineDay[] {
   for (let i = 1; i < days.length; i++) {

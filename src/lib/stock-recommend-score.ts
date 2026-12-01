@@ -41,6 +41,9 @@ export interface RecommendStockInput {
   pullbackPct: number;
   daysSinceLimitUp: number;
   limitUpDate?: string;    // 脚本输出行显示用；route 打分不依赖
+  anchorDate?: string;     // 事件锚日（Task 67 冲高回落池）：事件 bar 无 ≥9.8% 收盘涨幅时
+                           // （主板炸板通常收在 +6% 左右），量能因子用该日期定位事件 bar；
+                           // 涨停回踩池不传此字段，行为不变
   concept?: string;
   concepts?: string[];
   klineSummary: KBarLite[];
@@ -209,7 +212,10 @@ function patternScoreOf(
   const reasons: string[] = [];
   const parts: PatternParts = { pullback: 0, stab: 0, volume: 0, recency: 0, entry: 0 };
   if (bars.length < 4) return { score: 0, reasons: ["K线数据不足"], parts };
-  const limitBar = bars.find(b => b.changePct >= 9.8) ?? null;
+  // 事件 bar 定位：涨停语境按收盘涨幅 ≥9.8%；冲高回落语境（anchorDate）按事件日定位——
+  // 主板炸板股事件日收盘常仅 +4~7%，无 ≥9.8% bar，否则量能因子整段静默失效。
+  const anchorBar = s.anchorDate ? bars.find(b => b.date === s.anchorDate) : null;
+  const limitBar = bars.find(b => b.changePct >= 9.8) ?? anchorBar ?? null;
   // A 回撤位置：距涨停价 10~28% 为健康回踩区
   const pb = s.pullbackPct;
   if (pb >= 10 && pb <= 28) { parts.pullback = 2.5; reasons.push(`回撤${pb.toFixed(0)}%健康区 +${(2.5 * m.pullback).toFixed(1)}`); }
