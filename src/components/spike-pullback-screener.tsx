@@ -721,7 +721,7 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
                   <TableHeader>
                     <TableRow className="hover:bg-transparent">
                       <TableHead className="w-[110px] text-xs">代码 / 名称</TableHead>
-                      <TableHead className="text-xs hidden md:table-cell">概念</TableHead>
+                      <TableHead className="text-xs">概念</TableHead>
                       <TableHead className="text-xs">事件日</TableHead>
                       <TableHead className="text-xs text-right">冲高</TableHead>
                       <TableHead className="text-xs text-right">现价</TableHead>
@@ -759,20 +759,49 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
                                   <Badge className="text-[10px] h-4 px-1 bg-primary text-primary-foreground">荐</Badge>
                                 )}
                               </div>
-                              <div className="md:hidden text-[10px] text-muted-foreground mt-0.5">{s.concept || s.sector || "--"}</div>
                             </TableCell>
-                            <TableCell className="py-2 hidden md:table-cell">
-                              <TooltipProvider delayDuration={150}>
-                                <Tooltip>
-                                  <TooltipTrigger asChild>
-                                    <button
-                                      onClick={(e) => { e.stopPropagation(); setSelectedConcept(s.concept ?? null); }}
-                                      className="text-xs text-muted-foreground hover:text-foreground hover:underline max-w-[140px] truncate block"
-                                    >{s.concept || "--"}</button>
-                                  </TooltipTrigger>
-                                  <TooltipContent className="text-xs">{(s.concepts ?? []).join(" · ") || "--"}</TooltipContent>
-                                </Tooltip>
-                              </TooltipProvider>
+                            <TableCell className="py-2 text-[11px] text-muted-foreground">
+                              {(s.concepts?.length || s.concept) ? (() => {
+                                const list = s.concepts?.length ? s.concepts.slice(0, 6) : [s.concept!];
+                                const tone = [
+                                  "text-foreground/90 font-medium",
+                                  "text-muted-foreground",
+                                  "text-muted-foreground/70",
+                                  "text-muted-foreground/55",
+                                  "text-muted-foreground/45",
+                                  "text-muted-foreground/35",
+                                ];
+                                return (
+                                  <TooltipProvider delayDuration={150}>
+                                    <Tooltip>
+                                      <TooltipTrigger asChild>
+                                        <div className="flex flex-wrap gap-x-1.5 gap-y-0.5 w-[184px] min-w-0 leading-[1.4]">
+                                          {list.map((c, i) => (
+                                            <span
+                                              key={c}
+                                              className={`max-w-[80px] truncate text-[10px] cursor-pointer hover:text-foreground ${tone[i] ?? "text-muted-foreground/35"}`}
+                                              onClick={(e) => { e.stopPropagation(); setSelectedConcept(c); }}
+                                              title={`按概念「${c}」筛选`}
+                                            >
+                                              {c}
+                                            </span>
+                                          ))}
+                                        </div>
+                                      </TooltipTrigger>
+                                      <TooltipContent side="top" className="max-w-[300px] text-xs">
+                                        <div className="font-medium">{list[0]}</div>
+                                        {list.length > 1 && <div className="mt-0.5">相关概念：{list.slice(1).join(" · ")}</div>}
+                                        <div className="mt-1 text-[10px] text-muted-foreground">
+                                          东财概念板块：取该股所属概念中今日涨幅前六（题材动量最强）；
+                                          融资融券/指数成分等风格标签已剔除；点击概念名可筛选
+                                        </div>
+                                      </TooltipContent>
+                                    </Tooltip>
+                                  </TooltipProvider>
+                                );
+                              })() : (
+                                <span className="text-muted-foreground/60">--</span>
+                              )}
                             </TableCell>
                             <TableCell className="py-2">
                               <div className="text-xs font-mono">{s.limitUpDate.slice(5)}</div>
