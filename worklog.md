@@ -2801,3 +2801,18 @@ Work Log:
 - 实测：概念点击筛选（食品饮料→2 只）、清除恢复正常；390px 概念列可见、无页面级
   横向溢出；console 0 错误；lint 通过
 - 涉及文件：src/components/spike-pullback-screener.tsx、worklog.md
+
+## Task 67 补充：荐标独立成列展示
+
+**需求**：用户提出「冲高回落页面把荐字单独用一列展示出来」。
+
+- 原「荐」徽章挤在首列（代码/名称/炸板徽章/荐 混排 flex-wrap），扫读时不易定位——
+  改为独立列：表头在「代码 / 名称」与「概念」之间新增居中「荐」列（w-8）
+  - 荐股：Badge（bg-primary）+ tooltip（评分等级/总分/池内排名 + 相对排序免责）
+  - 非荐股：淡色 "--" 占位，列对齐清晰
+  - loading/空态/行展开详情三处 colSpan 12 → 13
+- 验证：46 只池 20 行/页中 2 只荐标落新列、18 只 "--"；tooltip 悬停显示
+  「上涨概率推荐 · ★★★ 11.7 分（池内第 2 名）」；行展开 colSpan=13 正常含 K 线图；
+  1440px 与 390px（表格横向滚动、荐列紧随首列可见）均无异常；console 0 错误；
+  lint 通过
+- 涉及文件：src/components/spike-pullback-screener.tsx、worklog.md

@@ -721,6 +721,7 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
                   <TableHeader>
                     <TableRow className="hover:bg-transparent">
                       <TableHead className="w-[110px] text-xs">代码 / 名称</TableHead>
+                      <TableHead className="w-8 text-xs text-center">荐</TableHead>
                       <TableHead className="text-xs">概念</TableHead>
                       <TableHead className="text-xs">事件日</TableHead>
                       <TableHead className="text-xs text-right">冲高</TableHead>
@@ -736,9 +737,9 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
                   </TableHeader>
                   <TableBody>
                     {loading && pageStocks.length === 0 ? (
-                      <TableRow><TableCell colSpan={12} className="py-10 text-center text-sm text-muted-foreground"><Loader2 className="w-5 h-5 animate-spin inline mr-2" />分析中，最长约 1 分钟...</TableCell></TableRow>
+                      <TableRow><TableCell colSpan={13} className="py-10 text-center text-sm text-muted-foreground"><Loader2 className="w-5 h-5 animate-spin inline mr-2" />分析中，最长约 1 分钟...</TableCell></TableRow>
                     ) : pageStocks.length === 0 ? (
-                      <TableRow><TableCell colSpan={12} className="py-10 text-center text-sm text-muted-foreground">
+                      <TableRow><TableCell colSpan={13} className="py-10 text-center text-sm text-muted-foreground">
                         没有符合条件的冲高回落股（当前筛选：{kindFilter === "all" ? "全部" : kindFilter === "zb" ? "炸板" : "纯冲高"} · 回落≥{minPullback}%{recommendedOnly ? " · 只看荐" : ""}）
                       </TableCell></TableRow>
                     ) : pageStocks.map(s => {
@@ -755,10 +756,24 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
                                 >{s.symbol}</button>
                                 <span className="text-xs text-muted-foreground">{s.name}</span>
                                 <KindBadge touchedBoard={s.touchedBoard} />
-                                {s.recommended && (
-                                  <Badge className="text-[10px] h-4 px-1 bg-primary text-primary-foreground">荐</Badge>
-                                )}
                               </div>
+                            </TableCell>
+                            <TableCell className="py-2 text-center">
+                              {s.recommended ? (
+                                <TooltipProvider delayDuration={150}>
+                                  <Tooltip>
+                                    <TooltipTrigger asChild>
+                                      <Badge className="text-[10px] h-4 px-1 bg-primary text-primary-foreground cursor-default">荐</Badge>
+                                    </TooltipTrigger>
+                                    <TooltipContent side="top" className="text-xs max-w-[280px]">
+                                      <div className="font-semibold">上涨概率推荐{ s.recommendScore ? ` · ${s.recommendScore.grade} ${s.recommendScore.total.toFixed(1)} 分（池内第 ${s.recommendScore.rank} 名）` : "" }</div>
+                                      <div className="text-[10px] opacity-80 mt-1">概念命中预测热点 × 冲高回落形态双因子，池内相对排序，非收益保证</div>
+                                    </TooltipContent>
+                                  </Tooltip>
+                                </TooltipProvider>
+                              ) : (
+                                <span className="text-[10px] text-muted-foreground/40">--</span>
+                              )}
                             </TableCell>
                             <TableCell className="py-2 text-[11px] text-muted-foreground">
                               {(s.concepts?.length || s.concept) ? (() => {
@@ -842,7 +857,7 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
                           </TableRow>
                           {expanded && (
                             <TableRow key={`${s.symbol}-detail`} className="hover:bg-transparent">
-                              <TableCell colSpan={12} className="p-0">
+                              <TableCell colSpan={13} className="p-0">
                                 <div className="px-4 py-4 bg-muted/30 border-t border-border flex flex-col md:flex-row gap-4">
                                   <div className="shrink-0"><SpikeCandleChart stock={s} /></div>
                                   <div className="flex-1 min-w-0 flex flex-col gap-2 text-xs">
