@@ -2844,3 +2844,37 @@ Work Log:
   console 0 错误；lint 通过
 - 涉及文件：src/components/spike-pullback-screener.tsx、
   src/components/limit-up-pullback-screener.tsx（仅样式块）、worklog.md
+
+## Task 67 补充 2：热点概念筛选 0 结果修复（allConcepts 全量归属 + 池内命中数展示）
+
+**需求**：用户反馈「期内上榜最多：的概念筛选出来基本没啥股票，哪里的问题」。
+
+**诊断（数据实证）**：
+- 热点概念面板是全市场口径（东财概念板块 8 日每日涨幅 top8 汇总），而个股 concepts 字段
+  只存「按今日板块涨幅降序的前 6 个概念族板块」（limit-up 页更少，仅前 3）——
+  真实归属的热点概念若当日未涨进个股板块前 6 就被截断，筛选精确等值匹配时漏掉
+- 拉板块真实成员 ∩ 池验证：英伟达概念实际 4 只池内成员但筛出 0 只、光通信模块 3 只只筛出 1 只、
+  华为鲲鹏 4 只只筛出 1 只；同时部分热点概念在窄池（炸板+冲高回落，仅 155 只）里确实无成员
+  （如独家药品 0/43），属口径差异而非 bug
+
+**修复**：
+- pullback-pipeline.ts：概念缓存改存全量概念族列表（pickTopConcepts n=999 不截断），
+  新增 resolveStockAllConcepts()；resolveStockConcepts() 保持返回前 6（展示/荐股评分口径
+  完全不变，避免校准漂移）
+- spike-pullback route：富化 allConcepts 字段（concepts=all.slice(0,6)、concept=all[0] 不变）
+- spike-pullback-screener：概念筛选与 CSV 导出改用 allConcepts（旧 localStorage 缓存数据
+  回退 concepts 兼容）；新增 poolConceptHits useMemo（全量归属统计池内命中数）传给热点面板
+- hot-concepts-panel：新增可选 prop poolHitCounts（Map<概念名, 池内只数>）——
+  「期内上榜最多」chips 与每日列概念行 title 追加「池内命中 N 只」，0 命中淡显
+  （opacity-55，选中态除外）+ title 标注「点击筛选将无结果」，口径注释追加
+  「池N=当前选股池内命中只数」；缺失条目视为 0（修复初版 undefined 不淡显问题）；
+  未传 prop 的涨停回踩页面板行为零变化
+- 复验（脚本）：top6 命中合计 79 → 全量命中 89（+13% 召回），英伟达概念 0→1、
+  职业教育 2→4、5G概念 10→12、液冷服务器 6→7、减速器等均找回
+- 验证（agent-browser）：chips 显示 华为欧拉×3·池2/机器人执行器×3·池3/减速器×3·池5/
+  金属钴×2·池0（淡显）；点减速器→「共 5 只」且横河精密/三联锻造/日发精机等 top6 无该概念、
+  经 allConcepts 找回；点金属钴→空态「没有符合条件的冲高回落股」；选中 chip 高亮不淡显；
+  64 行每日概念 title 全带池内命中数、26 行 0 命中淡显；涨停页面板无 poolHitCounts 正常回退；
+  桌面/移动截图正常、console 0 错误；lint 通过
+- 涉及文件：src/lib/pullback-pipeline.ts、src/app/api/stock/spike-pullback/route.ts、
+  src/components/spike-pullback-screener.tsx、src/components/hot-concepts-panel.tsx、worklog.md

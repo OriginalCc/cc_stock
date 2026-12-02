@@ -34,7 +34,7 @@ import {
   fetchRealtimeQuotes,
   getConceptBoardCodes,
   getIndustryBoardCodes,
-  resolveStockConcepts,
+  resolveStockAllConcepts,
   type KLineDay,
 } from "@/lib/pullback-pipeline";
 import { loadForecastSnapshot, snapshotFresh } from "@/lib/concept-forecast";
@@ -90,7 +90,8 @@ interface SpikeStock {
   volumeRatio: number;
   sector?: string;
   concept?: string;
-  concepts?: string[];
+  concepts?: string[];      // 最贴切概念前 6（展示/评分用，口径与涨停回踩一致）
+  allConcepts?: string[];   // 全量概念族归属（热点概念筛选/池内命中统计用，避免 top6 截断漏归属）
   // 「荐」标记打分
   recommendScore?: RecommendScore;
   recommended?: boolean;
@@ -382,12 +383,13 @@ export async function GET(request: NextRequest) {
         if (Date.now() - conceptT0 > CONCEPT_BUDGET_MS) break;
         const batch = spikeStocks.slice(i, i + CONCEPT_CONCURRENCY);
         const results = await Promise.allSettled(
-          batch.map(s => resolveStockConcepts(s.symbol, useConcepts, s.sector, useIndustries))
+          batch.map(s => resolveStockAllConcepts(s.symbol, useConcepts, s.sector, useIndustries))
         );
         for (let j = 0; j < batch.length; j++) {
           const r = results[j];
           if (r.status === "fulfilled" && r.value.length > 0) {
-            batch[j].concepts = r.value;
+            batch[j].allConcepts = r.value;
+            batch[j].concepts = r.value.slice(0, 6); // 展示/评分口径不变
             batch[j].concept = r.value[0];
           }
         }

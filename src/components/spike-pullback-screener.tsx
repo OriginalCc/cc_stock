@@ -96,7 +96,8 @@ interface SpikeStock {
   volumeRatio: number;
   sector?: string;
   concept?: string;
-  concepts?: string[];
+  concepts?: string[];      // 最贴切概念前 6（展示/评分用）
+  allConcepts?: string[];   // 全量概念族归属（热点概念筛选/命中统计用）
   recommendScore?: RecommendScore;
   recommended?: boolean;
 }
@@ -602,8 +603,9 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
     if (minPullback > 0) list = list.filter(s => s.pullbackPct >= minPullback);
     if (recommendedOnly) list = list.filter(s => s.recommended);
     if (selectedConcept) {
+      // 全量概念族优先（allConcepts）：top6 截断会漏真实归属，让热点概念筛选出 0 只
       list = list.filter(s =>
-        s.concept === selectedConcept || (s.concepts ?? []).includes(selectedConcept)
+        s.concept === selectedConcept || (s.allConcepts ?? s.concepts ?? []).includes(selectedConcept)
       );
     }
     const dir = sortAsc ? 1 : -1;
@@ -621,6 +623,16 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
     return [...list].sort((a, b) => (val(a) - val(b)) * dir);
   }, [result, searchTerm, kindFilter, minPullback, recommendedOnly, selectedConcept, sortField, sortAsc]);
 
+  // 热点概念在当前选股池内的命中数（全量概念归属统计，传给热点面板 chips 展示，
+  // 让「期内上榜最多」等概念点击前就能看到池内有几只，避免点了才发现 0 命中）
+  const poolConceptHits = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const s of result?.stocks ?? []) {
+      for (const c of s.allConcepts ?? s.concepts ?? []) m.set(c, (m.get(c) || 0) + 1);
+    }
+    return m;
+  }, [result]);
+
   const totalPages = Math.max(1, Math.ceil(filteredStocks.length / pageSize));
   const page = Math.min(currentPage, totalPages);
   const pageStocks = filteredStocks.slice((page - 1) * pageSize, page * pageSize);
@@ -632,7 +644,7 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
       s.limitUpPct.toFixed(2), s.limitUpClose.toFixed(2), s.preLimitUpClose.toFixed(2),
       s.currentPrice.toFixed(2), s.currentChangePct.toFixed(2),
       s.pullbackPct.toFixed(2), s.approachPct.toFixed(0), String(s.daysSinceLimitUp),
-      s.maxPullbackPct.toFixed(2), (s.concepts ?? []).join("|"),
+      s.maxPullbackPct.toFixed(2), (s.allConcepts ?? s.concepts ?? []).join("|"),
       s.turnover.toFixed(2), s.volumeRatio.toFixed(2), s.marketCap.toFixed(1),
       s.recommendScore ? s.recommendScore.total.toFixed(1) : "", s.recommendScore?.grade ?? "",
       s.recommended ? "是" : "否",
@@ -1012,6 +1024,7 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
           <HotConceptsPanel
             selectedConcept={selectedConcept}
             onSelectConcept={setSelectedConcept}
+            poolHitCounts={poolConceptHits}
           />
         </>
       )}

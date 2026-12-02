@@ -387,23 +387,46 @@ export async function fetchStockBoards(symbol: string): Promise<StockBoard[]> {
 }
 
 // 模块级概念结果缓存：盘中板块归属不变，30 分钟内复用，避免每次选股重复发 255 个 slist 请求
-const conceptResultCache = new Map<string, { names: string[]; ts: number }>();
+// 存全量概念族列表（按今日板块涨幅降序）：展示/评分取前 6，热点概念筛选与池内命中统计用全量
+const conceptResultCache = new Map<string, { all: string[]; ts: number }>();
 const CONCEPT_RESULT_TTL = 30 * 60 * 1000;
 
-/** 带缓存的概念解析（slist + pickTopConcepts；空结果不缓存，下次重试） */
-export async function resolveStockConcepts(
+/** 解析个股全部概念族板块（slist + pickTopConcepts 不截断；风格标签已剔除；空结果不缓存，下次重试） */
+async function resolveStockConceptList(
   symbol: string,
   conceptCodes: Set<string> | null,
   sector: string | undefined,
   industryCodes: Set<string> | null
 ): Promise<string[]> {
   const hit = conceptResultCache.get(symbol);
-  if (hit && Date.now() - hit.ts < CONCEPT_RESULT_TTL) return hit.names;
+  if (hit && Date.now() - hit.ts < CONCEPT_RESULT_TTL) return hit.all;
   const boards = await fetchStockBoards(symbol);
   if (boards.length === 0) return []; // 数据源不可用不缓存，下次请求重试
-  const names = pickTopConcepts(boards, conceptCodes, sector, industryCodes, 6);
-  if (names.length > 0) conceptResultCache.set(symbol, { names, ts: Date.now() });
-  return names;
+  const all = pickTopConcepts(boards, conceptCodes, sector, industryCodes, 999);
+  if (all.length > 0) conceptResultCache.set(symbol, { all, ts: Date.now() });
+  return all;
+}
+
+/** 带缓存的概念解析（返回最贴切概念前 6 个，用于展示/评分，口径不变；空结果不缓存，下次重试） */
+export async function resolveStockConcepts(
+  symbol: string,
+  conceptCodes: Set<string> | null,
+  sector: string | undefined,
+  industryCodes: Set<string> | null
+): Promise<string[]> {
+  return (await resolveStockConceptList(symbol, conceptCodes, sector, industryCodes)).slice(0, 6);
+}
+
+/** 全量概念族（不截断）：热点概念筛选/池内命中统计专用——
+ *  旧 top6 截断会让真实归属的热点概念（如英伟达概念）在按今日板块涨幅排序时被挤出前 6，
+ *  导致「期内上榜最多」等热点概念筛选出 0 只的假象 */
+export async function resolveStockAllConcepts(
+  symbol: string,
+  conceptCodes: Set<string> | null,
+  sector: string | undefined,
+  industryCodes: Set<string> | null
+): Promise<string[]> {
+  return resolveStockConceptList(symbol, conceptCodes, sector, industryCodes);
 }
 
 /** 单值版概念解析（取最贴切概念第一名，兼容旧调用方） */

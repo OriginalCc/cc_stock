@@ -104,6 +104,10 @@ interface HotConceptsPanelProps {
   selectedCategoryId?: string | null;
   /** 点击主题大类回调（传 null 表示取消选中） */
   onSelectCategory?: (id: string | null) => void;
+  /** 选股池内个股概念命中数（概念名 → 池内只数，全量概念归属统计）；
+   *  提供后 chips 展示「池N」，0 命中淡显——热点榜是全市场口径，
+   *  窄池（如炸板/冲高回落）里没成员属正常，提前展示避免点击后才发现 0 结果 */
+  poolHitCounts?: Map<string, number>;
 }
 
 export function HotConceptsPanel({
@@ -111,6 +115,7 @@ export function HotConceptsPanel({
   onSelectConcept,
   selectedCategoryId = null,
   onSelectCategory,
+  poolHitCounts,
 }: HotConceptsPanelProps) {
   const [data, setData] = useState<HotConceptsData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -399,6 +404,8 @@ export function HotConceptsPanel({
                       const hot = appearCount.get(it.code) || 0;
                       const isActive = it.name === selectedConcept;
                       const cat = getConceptCategory(classifyConcept(it.name));
+                      // 提供 poolHitCounts 时，缺失条目即池内 0 命中（map 只含池内概念）
+                      const hits = poolHitCounts ? (poolHitCounts.get(it.name) ?? 0) : null;
                       return (
                         <button
                           type="button"
@@ -406,8 +413,8 @@ export function HotConceptsPanel({
                           onClick={() => toggleConcept(it.name)}
                           disabled={!clickable}
                           aria-pressed={clickable ? isActive : undefined}
-                          className={`flex w-full items-center gap-1.5 rounded-md px-1 py-0.5 text-left transition-colors min-w-0 ${clickable ? "cursor-pointer" : "cursor-default"} ${isActive ? "bg-amber-500/15 ring-1 ring-amber-500/50" : "hover:bg-accent/60"}`}
-                          title={`${it.name}（${it.code}）· 归类：${cat.name}\n当日 ${fmtPct(it.changePercent)} · 成交 ${it.amountYi} 亿${it.volRatio != null ? ` · 量能 ${it.volRatio}x` : ""}${hot >= 2 ? `\n期内上榜 ${hot} 次` : ""}${clickable ? `\n点击${isActive ? "取消" : ""}筛选该概念` : ""}`}
+                          className={`flex w-full items-center gap-1.5 rounded-md px-1 py-0.5 text-left transition-colors min-w-0 ${clickable ? "cursor-pointer" : "cursor-default"} ${isActive ? "bg-amber-500/15 ring-1 ring-amber-500/50" : "hover:bg-accent/60"} ${hits === 0 && !isActive ? "opacity-55" : ""}`}
+                          title={`${it.name}（${it.code}）· 归类：${cat.name}\n当日 ${fmtPct(it.changePercent)} · 成交 ${it.amountYi} 亿${it.volRatio != null ? ` · 量能 ${it.volRatio}x` : ""}${hot >= 2 ? `\n期内上榜 ${hot} 次` : ""}${hits != null ? `\n池内命中 ${hits} 只${hits === 0 ? "（当前选股池内无成员，点击筛选将无结果）" : ""}` : ""}${clickable ? `\n点击${isActive ? "取消" : ""}筛选该概念` : ""}`}
                         >
                           <span
                             className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border text-[9px] font-bold ${RANK_STYLES[it.rank - 1]}`}
@@ -449,6 +456,8 @@ export function HotConceptsPanel({
                   </span>
                   {freqChips.map(f => {
                     const chipsActive = f.name === selectedConcept;
+                    // 提供 poolHitCounts 时，缺失条目即池内 0 命中（map 只含池内概念）
+                    const hits = poolHitCounts ? (poolHitCounts.get(f.name) ?? 0) : null;
                     return (
                       <Badge
                         key={f.code}
@@ -456,18 +465,19 @@ export function HotConceptsPanel({
                         role={clickable ? "button" : undefined}
                         aria-pressed={clickable ? chipsActive : undefined}
                         onClick={clickable ? () => toggleConcept(f.name) : undefined}
-                        className={`h-5 px-1.5 py-0 text-[10px] gap-1 bg-amber-500/5 border-amber-500/25 text-amber-700 dark:text-amber-400 ${clickable ? "cursor-pointer" : ""} ${chipsActive ? "ring-1 ring-amber-500/60 bg-amber-500/15" : "hover:bg-amber-500/10"}`}
-                        title={`${f.name} 期内上榜 ${f.count} 次 · 最好名次第 ${f.bestRank} 名${f.totalGain != null ? ` · 5日累计 ${fmtPct(f.totalGain)}` : ""}${clickable ? `\n点击${chipsActive ? "取消" : ""}筛选该概念` : ""}`}
+                        className={`h-5 px-1.5 py-0 text-[10px] gap-1 bg-amber-500/5 border-amber-500/25 text-amber-700 dark:text-amber-400 ${clickable ? "cursor-pointer" : ""} ${chipsActive ? "ring-1 ring-amber-500/60 bg-amber-500/15" : "hover:bg-amber-500/10"} ${hits === 0 && !chipsActive ? "opacity-55" : ""}`}
+                        title={`${f.name} 期内上榜 ${f.count} 次 · 最好名次第 ${f.bestRank} 名${f.totalGain != null ? ` · 5日累计 ${fmtPct(f.totalGain)}` : ""}${hits != null ? `\n池内命中 ${hits} 只${hits === 0 ? "（当前选股池内无成员，点击筛选将无结果）" : ""}` : ""}${clickable ? `\n点击${chipsActive ? "取消" : ""}筛选该概念` : ""}`}
                       >
                         {f.name}
                         <span className="font-semibold">×{f.count}</span>
+                        {hits != null && <span className="opacity-75">·池{hits}</span>}
                       </Badge>
                     );
                   })}
                 </>
               )}
               <span className="text-[10px] text-muted-foreground ml-auto">
-                东方财富概念板块（剔除昨日涨停/连板等风格类）· 今日为盘中实时涨幅 · 成交额单位：亿
+                东方财富概念板块（剔除昨日涨停/连板等风格类）· 今日为盘中实时涨幅 · 成交额单位：亿{poolHitCounts ? " · 池N=当前选股池内命中只数" : ""}
               </span>
             </div>
           </>
