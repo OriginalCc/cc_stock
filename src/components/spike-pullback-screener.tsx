@@ -18,6 +18,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -41,6 +42,8 @@ import {
   Loader2,
   AlertCircle,
   ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
   ChevronDown,
   ChevronRight,
   Activity,
@@ -133,13 +136,14 @@ const LAST_SEARCH_KEY = "spike-pullback-screener-last-search";
 const LAST_PAGE_SIZE_KEY = "spike-pullback-screener-last-page-size";
 
 type KindFilter = "all" | "zb" | "surge";
-type SortField = "approachPct" | "pullbackPct" | "daysSince" | "score" | "spikePct" | "changePct";
+type SortField = "approachPct" | "pullbackPct" | "daysSince" | "score" | "spikePct" | "changePct" | "recommended";
 
 const SORT_FIELDS: { key: SortField; label: string }[] = [
   { key: "approachPct", label: "回踩进度" },
   { key: "pullbackPct", label: "回落深度" },
   { key: "daysSince", label: "事件新鲜度" },
   { key: "score", label: "荐股评分" },
+  { key: "recommended", label: "荐标优先" },
   { key: "spikePct", label: "冲高强度" },
   { key: "changePct", label: "今日涨幅" },
 ];
@@ -296,7 +300,7 @@ function SummaryCard({ summary, stocks }: { summary: SpikeResult["summary"]; sto
       icon: Star,
       title: "「荐」标记",
       value: String(recCount),
-      subtitle: "热点概念 × 回落形态 Top10",
+      subtitle: "评分 Top10 且总分 ≥9（≥★★★）",
       bg: "bg-emerald-500/[0.04] border-emerald-500/15",
       fg: "text-emerald-600 dark:text-emerald-400",
     },
@@ -415,6 +419,45 @@ function ScoreStars({ score }: { score?: RecommendScore }) {
       </Tooltip>
     </TooltipProvider>
   );
+}
+
+/** 表头排序按钮（荐/评分列）：点击未激活字段→降序，再点→切方向；激活态高亮+方向箭头 */
+function HeadSortButton({ label, field, sortField, sortAsc, onSort, className = "" }: {
+  label: string;
+  field: SortField;
+  sortField: SortField;
+  sortAsc: boolean;
+  onSort: (f: SortField) => void;
+  className?: string;
+}) {
+  const active = sortField === field;
+  return (
+    <button
+      type="button"
+      onClick={() => onSort(field)}
+      className={`inline-flex items-center gap-0.5 text-xs transition-colors ${active ? "text-foreground font-semibold" : "text-muted-foreground/80 hover:text-foreground"} ${className}`}
+      title={active ? (sortAsc ? "当前升序，点击切换降序" : "当前降序，点击切换升序") : `按「${label}」排序（默认降序）`}
+      aria-label={`按${label}排序`}
+    >
+      {label}
+      {active
+        ? (sortAsc ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)
+        : <ArrowUpDown className="w-3 h-3 opacity-50" />}
+    </button>
+  );
+}
+
+/** 分页页码序列：首尾必留，当前页±1，其余省略（总页数 ≤7 全展示） */
+function pageListOf(total: number, current: number): (number | "...")[] {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+  const out: (number | "...")[] = [1];
+  const lo = Math.max(2, current - 1);
+  const hi = Math.min(total - 1, current + 1);
+  if (lo > 2) out.push("...");
+  for (let p = lo; p <= hi; p++) out.push(p);
+  if (hi < total - 1) out.push("...");
+  out.push(total);
+  return out;
 }
 
 function KindBadge({ touchedBoard }: { touchedBoard: boolean }) {
@@ -570,6 +613,7 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
         case "pullbackPct": return s.pullbackPct;
         case "daysSince": return -s.daysSinceLimitUp; // 新鲜事件在前
         case "score": return s.recommendScore?.total ?? -1;
+        case "recommended": return (s.recommended ? 1000 : 0) + (s.recommendScore?.total ?? 0); // 荐在前列内按评分
         case "spikePct": return s.limitUpPct;
         case "changePct": return s.currentChangePct;
       }
@@ -605,6 +649,15 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
 
   const summary = result?.summary;
   const meta = result?.recommendMeta;
+
+  const handleHeadSort = useCallback((f: SortField) => {
+    if (sortField === f) {
+      setSortAsc(v => !v);
+    } else {
+      setSortField(f);
+      setSortAsc(false);
+    }
+  }, [sortField]);
 
   return (
     <div className="flex flex-col gap-4">
@@ -677,18 +730,33 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
               <span className="text-xs text-muted-foreground whitespace-nowrap">回落≥{minPullback}%</span>
               <Slider value={[minPullback]} min={0} max={30} step={1} onValueChange={(v) => setMinPullback(v[0] ?? 0)} className="flex-1" aria-label="最小回落深度" />
             </div>
-            <label className="flex items-center gap-1.5 text-xs cursor-pointer select-none">
-              <input type="checkbox" checked={recommendedOnly} onChange={e => setRecommendedOnly(e.target.checked)} className="accent-primary" />
-              只看「荐」
-            </label>
+            <div className="flex items-center gap-1.5 text-xs">
+              <Checkbox
+                id="spike-recommended-only"
+                checked={recommendedOnly}
+                onCheckedChange={(v) => setRecommendedOnly(v === true)}
+                className="size-3.5 rounded"
+                aria-label="只看荐标"
+              />
+              <label htmlFor="spike-recommended-only" className="cursor-pointer select-none text-muted-foreground hover:text-foreground">
+                只看「荐」
+              </label>
+            </div>
             <div className="flex items-center gap-1.5">
               <span className="text-xs text-muted-foreground">排序</span>
               <select value={sortField} onChange={e => setSortField(e.target.value as SortField)}
                 className="h-8 text-xs rounded-md border border-border bg-background px-2" aria-label="排序字段">
                 {SORT_FIELDS.map(f => <option key={f.key} value={f.key}>{f.label}</option>)}
               </select>
-              <Button variant="ghost" size="sm" className="h-7 w-7 p-0" onClick={() => setSortAsc(v => !v)} aria-label="切换升降序">
-                <ArrowUpDown className="w-3.5 h-3.5" />
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 w-7 p-0"
+                onClick={() => setSortAsc(v => !v)}
+                title={sortAsc ? "当前升序，点击改降序" : "当前降序，点击改升序"}
+                aria-label="切换升降序"
+              >
+                {sortAsc ? <ArrowUp className="w-3.5 h-3.5" /> : <ArrowDown className="w-3.5 h-3.5" />}
               </Button>
             </div>
             <div className="ml-auto flex items-center gap-2">
@@ -716,12 +784,14 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
           {/* 股票表格 */}
           <Card>
             <CardContent className="p-0">
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto max-h-[1300px] overflow-y-auto spike-screener-scroll">
                 <Table>
                   <TableHeader>
                     <TableRow className="hover:bg-transparent">
                       <TableHead className="w-[110px] text-xs">代码 / 名称</TableHead>
-                      <TableHead className="w-8 text-xs text-center">荐</TableHead>
+                      <TableHead className="w-10 text-xs text-center">
+                        <HeadSortButton label="荐" field="recommended" sortField={sortField} sortAsc={sortAsc} onSort={handleHeadSort} />
+                      </TableHead>
                       <TableHead className="text-xs">概念</TableHead>
                       <TableHead className="text-xs">事件日</TableHead>
                       <TableHead className="text-xs text-right">冲高</TableHead>
@@ -730,7 +800,9 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
                       <TableHead className="text-xs">回踩进度</TableHead>
                       <TableHead className="text-xs text-right hidden sm:table-cell">距事件</TableHead>
                       <TableHead className="text-xs hidden lg:table-cell text-right">换手/量比</TableHead>
-                      <TableHead className="text-xs">评分</TableHead>
+                      <TableHead className="text-xs">
+                        <HeadSortButton label="评分" field="score" sortField={sortField} sortAsc={sortAsc} onSort={handleHeadSort} />
+                      </TableHead>
                       <TableHead className="text-xs hidden sm:table-cell">走势</TableHead>
                       <TableHead className="w-8"></TableHead>
                     </TableRow>
@@ -746,7 +818,13 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
                       const expanded = expandedSymbol === s.symbol;
                       return (
                         <React.Fragment key={s.symbol}>
-                          <TableRow className="cursor-pointer" onClick={() => setExpandedSymbol(expanded ? null : s.symbol)}>
+                          <TableRow
+                            className="cursor-pointer"
+                            tabIndex={0}
+                            aria-expanded={expanded}
+                            onClick={() => setExpandedSymbol(expanded ? null : s.symbol)}
+                            onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setExpandedSymbol(expanded ? null : s.symbol); } }}
+                          >
                             <TableCell className="py-2">
                               <div className="flex items-center gap-1.5 flex-wrap">
                                 <button
@@ -827,7 +905,7 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
                               <div className="text-[10px] text-muted-foreground font-mono">{s.limitUpClose.toFixed(2)}</div>
                             </TableCell>
                             <TableCell className="py-2 text-right">
-                              <div className={`text-xs font-mono font-medium ${s.currentChangePct >= 0 ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400"}`}>
+                              <div className="text-xs font-mono font-medium text-foreground">
                                 {s.currentPrice.toFixed(2)}
                               </div>
                               <div className={`text-[10px] font-mono ${s.currentChangePct >= 0 ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400"}`}>
@@ -904,10 +982,27 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
 
           {/* 分页 */}
           {filteredStocks.length > 0 && (
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
               <span>共 {filteredStocks.length} 只 · 第 {page}/{totalPages} 页</span>
               <div className="flex items-center gap-1">
                 <Button variant="outline" size="sm" className="h-7 text-xs" disabled={page <= 1} onClick={() => setCurrentPage(p => Math.max(1, p - 1))}>上一页</Button>
+                {pageListOf(totalPages, page).map((p, i) =>
+                  p === "..." ? (
+                    <span key={`ellipsis-${i}`} className="px-0.5" aria-hidden>…</span>
+                  ) : (
+                    <Button
+                      key={p}
+                      variant={p === page ? "default" : "outline"}
+                      size="sm"
+                      className="h-7 min-w-7 px-1.5 text-xs"
+                      onClick={() => setCurrentPage(p)}
+                      aria-label={`第 ${p} 页`}
+                      aria-current={p === page ? "page" : undefined}
+                    >
+                      {p}
+                    </Button>
+                  )
+                )}
                 <Button variant="outline" size="sm" className="h-7 text-xs" disabled={page >= totalPages} onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}>下一页</Button>
               </div>
             </div>
@@ -920,6 +1015,28 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
           />
         </>
       )}
+
+      {/* 表格滚动容器细滚动条（对齐涨停回踩页视觉） */}
+      <style dangerouslySetInnerHTML={{ __html: `
+        /* shadcn Table 内层 table-container 自带 overflow-x:auto 会截获滚动上下文，
+           导致 sticky 表头失效 —— 改为 visible，由外层 .spike-screener-scroll 统一接管横/纵滚动 */
+        .spike-screener-scroll > [data-slot="table-container"] { overflow: visible; }
+        /* sticky 落在 th 单元格（tr 粘性在 Chrome 下不生效，经典可靠方案） */
+        .spike-screener-scroll thead th {
+          position: sticky;
+          top: 0;
+          z-index: 10;
+          background: var(--background);
+        }
+        .spike-screener-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+        .spike-screener-scroll::-webkit-scrollbar-track { background: transparent; }
+        .spike-screener-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        .spike-screener-scroll::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+        .spike-screener-scroll { scrollbar-width: thin; scrollbar-color: #cbd5e1 transparent; }
+        .dark .spike-screener-scroll::-webkit-scrollbar-thumb { background: #475569; }
+        .dark .spike-screener-scroll::-webkit-scrollbar-thumb:hover { background: #64748b; }
+        .dark .spike-screener-scroll { scrollbar-color: #475569 transparent; }
+      ` }} />
     </div>
   );
 }

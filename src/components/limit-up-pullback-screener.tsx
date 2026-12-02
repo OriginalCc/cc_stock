@@ -4597,6 +4597,12 @@ export const LimitUpPullbackScreener = React.memo(function LimitUpPullbackScreen
 
       {/* Custom scrollbar styles */}
       <style dangerouslySetInnerHTML={{ __html: `
+        /* shadcn Table 内层 table-container 自带 overflow-x:auto 会截获滚动上下文，
+           导致 sticky 表头失效 —— 改为 visible，由外层 .pullback-screener-scroll 统一接管横/纵滚动 */
+        .pullback-screener-scroll > [data-slot="table-container"] { overflow: visible; }
+        /* sticky 落在 th 单元格（tr 粘性在 Chrome 下不生效）；不设 z-index，
+           保留代码/名称列 th 的 z-20 与 top 语义不受影响 */
+        .pullback-screener-scroll thead th { position: sticky; top: 0; background: var(--background); }
         .pullback-screener-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
         .pullback-screener-scroll::-webkit-scrollbar-track { background: transparent; }
         .pullback-screener-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }

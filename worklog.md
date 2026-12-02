@@ -2816,3 +2816,31 @@ Work Log:
   1440px 与 390px（表格横向滚动、荐列紧随首列可见）均无异常；console 0 错误；
   lint 通过
 - 涉及文件：src/components/spike-pullback-screener.tsx、worklog.md
+
+## Task 67 补充：冲高回落页细节打磨（表头排序/吸顶/分页/无障碍）
+
+**需求**：用户提出「继续优化细节」。八项细节 + 一个跨页共性修复：
+
+- 表头排序：荐/评分列表头改为可点击排序按钮（HeadSortButton）——未激活点击→降序、
+  再点→切方向；激活态加粗 + ↑/↓ 方向箭头，未激活显示双向箭头；排序下拉同步新增
+  「荐标优先」字段（recommended = 荐×1000 + 评分，荐在前列内按评分排序）
+- 吸顶表头：表格容器改 max-h-[1300px] + overflow-y-auto + 细滚动条（spike-screener-scroll，
+  对齐涨停回踩页）；50/100 条每页内部滚动时表头保持可见
+  - 跨页共性修复：shadcn Table 内层 [data-slot=table-container] 自带 overflow-x:auto
+    会截获滚动上下文 + tr 粘性在 Chrome 不生效 → 注入 CSS 把内层容器改 overflow:visible、
+    sticky 落到 thead th（background: var(--background) 深浅色自适应）；涨停回踩页同样
+    潜在 bug 一并修复（不设 z-index，保留其代码/名称列 z-20 sticky-left 语义）
+- 分页页码：页码直达按钮（首尾必留 + 当前±1 + 省略号，≤7 页全展示），aria-current 标注
+- 排序方向图标：主筛选栏升降序按钮按方向显示 ↑/↓ 并带 title 提示（原双向箭头无方向感）
+- 只看「荐」改 shadcn Checkbox（size-3.5 + label htmlFor 关联，设计系统一致 + 无障碍）
+- 现价中性色：现价主行改 text-foreground，涨跌幅保留红/绿（对齐 A 股软件惯例）
+- 行键盘可达：行 tabIndex=0 + Enter/Space 切换展开 + aria-expanded
+- 荐卡副标题精确化：「评分 Top10 且总分 ≥9（≥★★★）」（与 isRecommended 口径一致）
+- 验证（agent-browser）：荐表头点击→9 只荐股全部排前+激活态+下拉同步「荐标优先」、
+  再点→↑升序；评分表头→14.4/13.3/12.5 分降序；吸顶 thStuck=true（scrollTop=400 时
+  th.top==容器顶）、涨停页横向滚动 200px 左列仍贴边；分页 155 只 8 页页码 1/2/…/8、
+  点第 2 页 aria-current 正确；Checkbox label 点击→checked 且 10 只荐股精确过滤；
+  Enter 展开/Space 收起 aria-expanded 同步；390px 横向滚动正常、sticky 保持；
+  console 0 错误；lint 通过
+- 涉及文件：src/components/spike-pullback-screener.tsx、
+  src/components/limit-up-pullback-screener.tsx（仅样式块）、worklog.md
