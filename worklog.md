@@ -2878,3 +2878,36 @@ Work Log:
   桌面/移动截图正常、console 0 错误；lint 通过
 - 涉及文件：src/lib/pullback-pipeline.ts、src/app/api/stock/spike-pullback/route.ts、
   src/components/spike-pullback-screener.tsx、src/components/hot-concepts-panel.tsx、worklog.md
+
+## Task 67 补充 3：冲高回落页新增高级筛选面板（复制回踩选股页 FilterPanel）
+
+**需求**：用户提出「冲高回落没有像回踩选股那样进行股票筛选的功能，把回踩选股的筛选功能复制过来」。
+
+**实现**：
+- 新增 SpikeFilters 模型 + DEFAULT_SPIKE_FILTERS，字段按冲高回落数据适配：
+  - 核心筛选：回踩进度阈值 approachPct（0-100%，0=不限；池源本身 ≥30%）/
+    距事件最大天数（1-10，10=窗口全量）/ 冲高幅度下限（8-30%，冲高回落特有）
+  - 基本面筛选：市值上限（0=不限，滑块+数值输入）/ 换手率下限 / 量比下限 / 排除 ST
+    （池源已剔除，双保险标注）
+  - 价格与板块：价格区间（0=不限）/ 今日涨跌幅区间（-20~20%，创科 20% 涨跌幅放宽，
+    含「今日反弹/今日下跌」快捷按钮）/ 板块类型（主板 10% 60|00、创科 20% 30|688，
+    北交所池源已剔除）
+- 新增 FilterGroup（可折叠分组 + 非默认计数徽章）与 SpikeFilterPanel（三组手风琴，
+  开合状态持久化 spike-pullback-screener-ui-state）
+- 主组件接线：filters 状态（loadSpikeFilters 与默认合并、boardTypes 数组兜底，兼容新增字段）+
+  持久化（spike-pullback-screener-filters）；filteredStocks 末段追加高级筛选链（板块类型
+  boardTypeOf 按代码前缀推断；boardTypes 空=不显示结果并提示）；筛选变化重置页码；
+  isDefaultFilters/handleResetFilters
+- 筛选栏新增「高级筛选」触发按钮（SlidersHorizontal + 已调整徽章 + 展开箭头，
+  展开或已调整时高亮）；面板 Collapsible Card 置于筛选栏下方
+- 布局对齐回踩选股页：grid md:2 列、Separator 分组、Badge 数值标注、快捷按钮、重置行
+- 默认值全部中性（0/不限/全选），不改变现有默认结果（155 只）
+
+**验证（agent-browser）**：
+- 面板三组手风琴默认核心展开/其余折叠；市值输入 100 亿→155→122 只 + Badge「≤ 100 亿」+
+  触发按钮「已调整」；取消主板复选→122→38 只且行内全为 30x 创科码；「今日反弹」→0~20%
+  29 只；距事件滑块键盘 ArrowLeft 10→9 天（该子集 daysSince 全 ≤5，计数不变为真实分布，
+  脚本核对一致）；重置默认→155 只恢复 + 重置按钮 disabled；回踩进度滑块 Home→0/→5% 步进
+  155→136 只；刷新页面后 已调整徽章/136 只/≥5% 全部恢复（localStorage 持久化）；
+  桌面/移动截图正常、console 0 错误；lint 通过
+- 涉及文件：src/components/spike-pullback-screener.tsx、worklog.md

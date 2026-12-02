@@ -20,7 +20,14 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Separator } from "@/components/ui/separator";
 import { Slider } from "@/components/ui/slider";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
@@ -38,6 +45,7 @@ import {
 } from "@/components/ui/tooltip";
 import {
   TrendingDown,
+  TrendingUp,
   RefreshCw,
   Loader2,
   AlertCircle,
@@ -45,6 +53,7 @@ import {
   ArrowUp,
   ArrowDown,
   ChevronDown,
+  ChevronUp,
   ChevronRight,
   Activity,
   Filter,
@@ -55,6 +64,11 @@ import {
   X,
   Info,
   Layers,
+  Target,
+  Clock,
+  PieChart,
+  SlidersHorizontal,
+  RotateCcw,
   type LucideIcon,
 } from "lucide-react";
 import { cachedFetch, getCachedData, isCacheFresh } from "@/lib/client-cache";
@@ -150,6 +164,88 @@ const SORT_FIELDS: { key: SortField; label: string }[] = [
 ];
 
 const PAGE_SIZE_DEFAULT = 20;
+
+// ── 高级筛选（对齐回踩选股页 FilterPanel，按冲高回落字段适配）──
+
+interface SpikeFilters {
+  minApproachPct: number;        // 回踩进度下限, 0-100（0=不限；池源本身 ≥30%）
+  maxDaysSinceEvent: number;     // 距事件最大交易日数, 1-10（10=窗口全量）
+  minSpikePct: number;           // 冲高幅度下限, 8-30（8=池内全量）
+  maxMarketCap: number;          // 市值上限(亿), 0=不限
+  minTurnover: number;           // 最小换手率, 0-50
+  minVolumeRatio: number;        // 量比下限, 0-10
+  excludeST: boolean;            // 排除 ST（池源已剔除，双保险）
+  minPrice: number;              // 最低价, 0=不限
+  maxPrice: number;              // 最高价, 0=不限
+  minTodayChangePct: number;     // 今日涨跌幅下限, -20~20
+  maxTodayChangePct: number;     // 今日涨跌幅上限, -20~20
+  boardTypes: string[];          // 板块类型 ["10%","20%"]（30% 北交所池源已剔除）
+}
+
+const DEFAULT_SPIKE_FILTERS: SpikeFilters = {
+  minApproachPct: 0,
+  maxDaysSinceEvent: 10,
+  minSpikePct: 8,
+  maxMarketCap: 0,
+  minTurnover: 0,
+  minVolumeRatio: 0,
+  excludeST: true,
+  minPrice: 0,
+  maxPrice: 0,
+  minTodayChangePct: -20,
+  maxTodayChangePct: 20,
+  boardTypes: ["10%", "20%"],
+};
+
+const SPIKE_FILTERS_KEY = "spike-pullback-screener-filters";
+const SPIKE_UI_STATE_KEY = "spike-pullback-screener-ui-state";
+
+/** 板块类型推断：30x 创业板 / 68x 科创板 = 20%，其余主板 = 10%（北交所已在池源剔除） */
+function boardTypeOf(symbol: string): "10%" | "20%" {
+  return /^(30|68)/.test(symbol) ? "20%" : "10%";
+}
+
+/** 读取持久化筛选（与默认合并，兼容新增字段；boardTypes 数组兜底） */
+function loadSpikeFilters(): SpikeFilters {
+  const base: SpikeFilters = { ...DEFAULT_SPIKE_FILTERS, boardTypes: [...DEFAULT_SPIKE_FILTERS.boardTypes] };
+  if (typeof window === "undefined") return base;
+  try {
+    const raw = localStorage.getItem(SPIKE_FILTERS_KEY);
+    if (!raw) return base;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return base;
+    return {
+      ...base,
+      ...parsed,
+      boardTypes: Array.isArray(parsed.boardTypes)
+        ? parsed.boardTypes.map(String)
+        : base.boardTypes,
+    };
+  } catch {
+    return base;
+  }
+}
+
+/** 读取面板 UI 状态 JSON（手风琴开合等） */
+function readSpikeUiState(): Record<string, unknown> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(SPIKE_UI_STATE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed : {};
+    }
+  } catch {}
+  return {};
+}
+
+/** 合并写面板 UI 状态（其他键保留） */
+function writeSpikeUiState(patch: Record<string, unknown>) {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(SPIKE_UI_STATE_KEY, JSON.stringify({ ...readSpikeUiState(), ...patch }));
+  } catch {}
+}
 
 // ── Small SVG charts（冲高回落口径：锚=事件日盘中最高价）──
 
@@ -504,6 +600,469 @@ function LoadingSkeleton() {
   );
 }
 
+// ── 高级筛选：可折叠分组（对齐回踩选股页 FilterGroup）──
+
+function FilterGroup({
+  title,
+  icon: Icon,
+  open,
+  onOpenChange,
+  count,
+  children,
+}: {
+  title: string;
+  icon: LucideIcon;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  count: number;
+  children: React.ReactNode;
+}) {
+  return (
+    <Collapsible open={open} onOpenChange={onOpenChange}>
+      <CollapsibleTrigger asChild>
+        <button className="w-full flex items-center justify-between py-1.5 px-2 hover:bg-muted/40 rounded-md transition-colors">
+          <div className="flex items-center gap-2">
+            <Icon className="w-3.5 h-3.5 text-primary" />
+            <span className="text-xs font-medium">{title}</span>
+            {count > 0 && (
+              <Badge variant="secondary" className="text-[10px] py-0 px-1.5 bg-primary/10 text-primary">
+                {count}
+              </Badge>
+            )}
+          </div>
+          {open
+            ? <ChevronUp className="w-3.5 h-3.5 text-muted-foreground" />
+            : <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />}
+        </button>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="pt-2">
+        {children}
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+// ── 高级筛选面板（复制回踩选股页 FilterPanel，字段按冲高回落适配）──
+
+function SpikeFilterPanel({
+  filters,
+  setFilters,
+  onReset,
+  isDefault,
+}: {
+  filters: SpikeFilters;
+  setFilters: (f: SpikeFilters) => void;
+  onReset: () => void;
+  isDefault: boolean;
+}) {
+  const toggleBoardType = (type: string) => {
+    const current = filters.boardTypes;
+    const next = current.includes(type)
+      ? current.filter(t => t !== type)
+      : [...current, type];
+    setFilters({ ...filters, boardTypes: next });
+  };
+
+  // 分组手风琴状态（持久化到 UI 状态 JSON，刷新保留布局）
+  const savedUi = readSpikeUiState();
+  const [coreOpen, setCoreOpen] = useState<boolean>(savedUi.coreOpen !== undefined ? Boolean(savedUi.coreOpen) : true);
+  const [basicOpen, setBasicOpen] = useState<boolean>(savedUi.basicOpen !== undefined ? Boolean(savedUi.basicOpen) : false);
+  const [priceBoardOpen, setPriceBoardOpen] = useState<boolean>(savedUi.priceBoardOpen !== undefined ? Boolean(savedUi.priceBoardOpen) : false);
+
+  useEffect(() => {
+    writeSpikeUiState({ coreOpen, basicOpen, priceBoardOpen });
+  }, [coreOpen, basicOpen, priceBoardOpen]);
+
+  // 每组非默认字段计数（组标题旁徽章）
+  const coreCount =
+    (filters.minApproachPct !== DEFAULT_SPIKE_FILTERS.minApproachPct ? 1 : 0) +
+    (filters.maxDaysSinceEvent !== DEFAULT_SPIKE_FILTERS.maxDaysSinceEvent ? 1 : 0) +
+    (filters.minSpikePct !== DEFAULT_SPIKE_FILTERS.minSpikePct ? 1 : 0);
+  const basicCount =
+    (filters.maxMarketCap !== DEFAULT_SPIKE_FILTERS.maxMarketCap ? 1 : 0) +
+    (filters.minTurnover !== DEFAULT_SPIKE_FILTERS.minTurnover ? 1 : 0) +
+    (filters.minVolumeRatio !== DEFAULT_SPIKE_FILTERS.minVolumeRatio ? 1 : 0) +
+    (filters.excludeST !== DEFAULT_SPIKE_FILTERS.excludeST ? 1 : 0);
+  const priceBoardCount =
+    (filters.minPrice !== DEFAULT_SPIKE_FILTERS.minPrice ? 1 : 0) +
+    (filters.maxPrice !== DEFAULT_SPIKE_FILTERS.maxPrice ? 1 : 0) +
+    (filters.minTodayChangePct !== DEFAULT_SPIKE_FILTERS.minTodayChangePct ? 1 : 0) +
+    (filters.maxTodayChangePct !== DEFAULT_SPIKE_FILTERS.maxTodayChangePct ? 1 : 0) +
+    (JSON.stringify(filters.boardTypes) !== JSON.stringify(DEFAULT_SPIKE_FILTERS.boardTypes) ? 1 : 0);
+
+  return (
+    <div className="space-y-3">
+      {/* 组 1：核心（默认展开） */}
+      <FilterGroup title="核心筛选" icon={Target} open={coreOpen} onOpenChange={setCoreOpen} count={coreCount}>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* 回踩进度 */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <Label className="text-xs flex items-center gap-1.5">
+                <Target className="w-3.5 h-3.5 text-orange-500" />
+                回踩进度阈值
+                <span className="text-muted-foreground font-normal">(approachPct 最小值)</span>
+              </Label>
+              <Badge variant="outline" className="text-[11px] py-0 px-1.5 font-mono bg-orange-500/5 border-orange-500/20 text-orange-600 dark:text-orange-400">
+                {filters.minApproachPct === 0 ? "不限" : `≥ ${filters.minApproachPct}%`}
+              </Badge>
+            </div>
+            <Slider
+              value={[filters.minApproachPct]}
+              min={0}
+              max={100}
+              step={5}
+              onValueChange={(v) => setFilters({ ...filters, minApproachPct: v[0] ?? 0 })}
+              className="w-full"
+            />
+            <div className="flex justify-between text-[10px] text-muted-foreground">
+              <span>0% (不限)</span>
+              <span>100% (回到起冲点)</span>
+            </div>
+          </div>
+
+          {/* 距事件天数 */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <Label className="text-xs flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 text-blue-500" />
+                距事件最大天数
+                <span className="text-muted-foreground font-normal">(交易日)</span>
+              </Label>
+              <Badge variant="outline" className="text-[11px] py-0 px-1.5 font-mono bg-blue-500/5 border-blue-500/20 text-blue-600 dark:text-blue-400">
+                ≤ {filters.maxDaysSinceEvent} 天
+              </Badge>
+            </div>
+            <Slider
+              value={[filters.maxDaysSinceEvent]}
+              min={1}
+              max={10}
+              step={1}
+              onValueChange={(v) => setFilters({ ...filters, maxDaysSinceEvent: v[0] ?? 10 })}
+              className="w-full"
+            />
+            <div className="flex justify-between text-[10px] text-muted-foreground">
+              <span>1 天（最新）</span>
+              <span>10 天（窗口全量）</span>
+            </div>
+          </div>
+
+          {/* 冲高幅度下限 */}
+          <div className="space-y-2 md:col-span-2">
+            <div className="flex items-center justify-between">
+              <Label className="text-xs flex items-center gap-1.5">
+                <TrendingUp className="w-3.5 h-3.5 text-rose-500" />
+                冲高幅度下限
+                <span className="text-muted-foreground font-normal">(盘中最高/前收, 池内最低 8%)</span>
+              </Label>
+              <Badge variant="outline" className="text-[11px] py-0 px-1.5 font-mono bg-rose-500/5 border-rose-500/20 text-rose-600 dark:text-rose-400">
+                {filters.minSpikePct === 8 ? "不限 (≥8%)" : `≥ ${filters.minSpikePct}%`}
+              </Badge>
+            </div>
+            <Slider
+              value={[filters.minSpikePct]}
+              min={8}
+              max={30}
+              step={0.5}
+              onValueChange={(v) => setFilters({ ...filters, minSpikePct: v[0] ?? 8 })}
+              className="w-full"
+            />
+            <div className="flex justify-between text-[10px] text-muted-foreground">
+              <span>8% (池内全量)</span>
+              <span>30%</span>
+            </div>
+          </div>
+        </div>
+      </FilterGroup>
+
+      <Separator />
+
+      {/* 组 2：基本面（默认折叠） */}
+      <FilterGroup title="基本面筛选" icon={PieChart} open={basicOpen} onOpenChange={setBasicOpen} count={basicCount}>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* 市值上限 */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <Label className="text-xs flex items-center gap-1.5">
+                <PieChart className="w-3.5 h-3.5 text-purple-500" />
+                最大市值上限
+                <span className="text-muted-foreground font-normal">(亿)</span>
+              </Label>
+              <Badge variant="outline" className="text-[11px] py-0 px-1.5 font-mono bg-purple-500/5 border-purple-500/20 text-purple-600 dark:text-purple-400">
+                {filters.maxMarketCap === 0 ? "不限" : `≤ ${filters.maxMarketCap} 亿`}
+              </Badge>
+            </div>
+            <Slider
+              value={[filters.maxMarketCap]}
+              min={0}
+              max={10000}
+              step={50}
+              onValueChange={(v) => setFilters({ ...filters, maxMarketCap: v[0] ?? 0 })}
+              className="w-full"
+            />
+            <div className="flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
+              <span>0 (不限)</span>
+              <Input
+                type="number"
+                min={0}
+                max={10000}
+                value={filters.maxMarketCap}
+                onChange={(e) => {
+                  const v = Math.max(0, Math.min(10000, Number(e.target.value) || 0));
+                  setFilters({ ...filters, maxMarketCap: v });
+                }}
+                className="h-6 w-20 text-[11px] font-mono"
+                aria-label="市值上限数值输入"
+              />
+              <span>10000 亿</span>
+            </div>
+          </div>
+
+          {/* 换手率下限 */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <Label className="text-xs flex items-center gap-1.5">
+                <Activity className="w-3.5 h-3.5 text-emerald-500" />
+                最小换手率
+                <span className="text-muted-foreground font-normal">(%)</span>
+              </Label>
+              <Badge variant="outline" className="text-[11px] py-0 px-1.5 font-mono bg-emerald-500/5 border-emerald-500/20 text-emerald-600 dark:text-emerald-400">
+                ≥ {filters.minTurnover.toFixed(1)}%
+              </Badge>
+            </div>
+            <Slider
+              value={[filters.minTurnover]}
+              min={0}
+              max={50}
+              step={0.5}
+              onValueChange={(v) => setFilters({ ...filters, minTurnover: v[0] ?? 0 })}
+              className="w-full"
+            />
+            <div className="flex justify-between text-[10px] text-muted-foreground">
+              <span>0%</span>
+              <span>50%</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+          {/* 量比下限 */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <Label className="text-xs flex items-center gap-1.5">
+                <Zap className="w-3.5 h-3.5 text-amber-500" />
+                量比下限
+              </Label>
+              <Badge variant="outline" className="text-[11px] py-0 px-1.5 font-mono bg-amber-500/5 border-amber-500/20 text-amber-600 dark:text-amber-400">
+                ≥ {filters.minVolumeRatio.toFixed(1)}
+              </Badge>
+            </div>
+            <Slider
+              value={[filters.minVolumeRatio]}
+              min={0}
+              max={10}
+              step={0.1}
+              onValueChange={(v) => setFilters({ ...filters, minVolumeRatio: v[0] ?? 0 })}
+              className="w-full"
+            />
+            <div className="flex justify-between text-[10px] text-muted-foreground">
+              <span>0</span>
+              <span>10</span>
+            </div>
+          </div>
+
+          {/* 排除 ST */}
+          <div className="space-y-2">
+            <Label className="text-xs flex items-center gap-1.5">
+              <Filter className="w-3.5 h-3.5 text-rose-500" />
+              排除规则
+            </Label>
+            <div className="flex items-center gap-2 h-[36px] px-3 rounded-md border border-border bg-background">
+              <Checkbox
+                id="spike-exclude-st"
+                checked={filters.excludeST}
+                onCheckedChange={(v) => setFilters({ ...filters, excludeST: v === true })}
+              />
+              <Label htmlFor="spike-exclude-st" className="text-xs cursor-pointer">
+                排除 ST / *ST 股票
+                <span className="text-[10px] text-muted-foreground ml-1">(池源已剔除，双保险)</span>
+              </Label>
+            </div>
+          </div>
+        </div>
+      </FilterGroup>
+
+      <Separator />
+
+      {/* 组 3：价格与板块（默认折叠） */}
+      <FilterGroup title="价格与板块" icon={SlidersHorizontal} open={priceBoardOpen} onOpenChange={setPriceBoardOpen} count={priceBoardCount}>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* 价格区间 */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <Label className="text-xs flex items-center gap-1.5">
+                <Target className="w-3.5 h-3.5 text-cyan-500" />
+                价格区间
+                <span className="text-muted-foreground font-normal">(元, 0=不限)</span>
+              </Label>
+              <Badge variant="outline" className="text-[11px] py-0 px-1.5 font-mono bg-cyan-500/5 border-cyan-500/20 text-cyan-600 dark:text-cyan-400">
+                {filters.minPrice === 0 && filters.maxPrice === 0
+                  ? "不限"
+                  : `${filters.minPrice || 0} ~ ${filters.maxPrice === 0 ? "∞" : filters.maxPrice}`}
+              </Badge>
+            </div>
+            <div className="flex items-center gap-2">
+              <Input
+                type="number"
+                min={0}
+                value={filters.minPrice === 0 ? "" : filters.minPrice}
+                placeholder="最低"
+                onChange={(e) => {
+                  const v = Math.max(0, Number(e.target.value) || 0);
+                  setFilters({ ...filters, minPrice: v });
+                }}
+                className="h-7 text-xs font-mono"
+                aria-label="最低价格"
+              />
+              <span className="text-muted-foreground text-xs">~</span>
+              <Input
+                type="number"
+                min={0}
+                value={filters.maxPrice === 0 ? "" : filters.maxPrice}
+                placeholder="最高"
+                onChange={(e) => {
+                  const v = Math.max(0, Number(e.target.value) || 0);
+                  setFilters({ ...filters, maxPrice: v });
+                }}
+                className="h-7 text-xs font-mono"
+                aria-label="最高价格"
+              />
+            </div>
+          </div>
+
+          {/* 今日涨跌幅区间 */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <Label className="text-xs flex items-center gap-1.5">
+                <TrendingUp className="w-3.5 h-3.5 text-rose-500" />
+                今日涨跌幅区间
+                <span className="text-muted-foreground font-normal">(%)</span>
+              </Label>
+              <Badge variant="outline" className="text-[11px] py-0 px-1.5 font-mono bg-rose-500/5 border-rose-500/20 text-rose-600 dark:text-rose-400">
+                {filters.minTodayChangePct}% ~ {filters.maxTodayChangePct}%
+              </Badge>
+            </div>
+            <Slider
+              value={[filters.minTodayChangePct, filters.maxTodayChangePct]}
+              min={-20}
+              max={20}
+              step={0.5}
+              onValueChange={(v) =>
+                setFilters({
+                  ...filters,
+                  minTodayChangePct: v[0] ?? -20,
+                  maxTodayChangePct: v[1] ?? 20,
+                })
+              }
+              className="w-full"
+            />
+            <div className="flex items-center justify-between gap-2 text-[10px]">
+              <span className="text-muted-foreground">-20%</span>
+              <div className="flex gap-1">
+                <button
+                  onClick={() =>
+                    setFilters({
+                      ...filters,
+                      minTodayChangePct: 0,
+                      maxTodayChangePct: 20,
+                    })
+                  }
+                  className="px-1.5 py-0.5 rounded border border-border text-muted-foreground hover:bg-muted text-[10px]"
+                >
+                  今日反弹
+                </button>
+                <button
+                  onClick={() =>
+                    setFilters({
+                      ...filters,
+                      minTodayChangePct: -20,
+                      maxTodayChangePct: 0,
+                    })
+                  }
+                  className="px-1.5 py-0.5 rounded border border-border text-muted-foreground hover:bg-muted text-[10px]"
+                >
+                  今日下跌
+                </button>
+              </div>
+              <span className="text-muted-foreground">+20%</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="space-y-2 mt-4">
+          <Label className="text-xs flex items-center gap-1.5">
+            <Layers className="w-3.5 h-3.5 text-violet-500" />
+            板块类型
+            <span className="text-muted-foreground font-normal">(按代码前缀自动判断)</span>
+          </Label>
+          <div className="flex flex-wrap items-center gap-3">
+            {[
+              { type: "10%", label: "主板 (10%)", hint: "60/00 开头" },
+              { type: "20%", label: "创业板/科创板 (20%)", hint: "30/688 开头" },
+            ].map(({ type, label, hint }) => {
+              const checked = filters.boardTypes.includes(type);
+              return (
+                <div
+                  key={type}
+                  className={`flex items-center gap-2 h-[34px] px-3 rounded-md border transition-colors ${
+                    checked
+                      ? "border-violet-500/40 bg-violet-500/5"
+                      : "border-border bg-background"
+                  }`}
+                >
+                  <Checkbox
+                    id={`spike-board-${type}`}
+                    checked={checked}
+                    onCheckedChange={() => toggleBoardType(type)}
+                  />
+                  <Label htmlFor={`spike-board-${type}`} className="text-xs cursor-pointer flex items-center gap-1.5">
+                    <span className="font-medium">{label}</span>
+                    <span className="text-[10px] text-muted-foreground">{hint}</span>
+                  </Label>
+                </div>
+              );
+            })}
+            <span className="text-[10px] text-muted-foreground">北交所已在池源剔除</span>
+            {filters.boardTypes.length === 0 && (
+              <span className="text-[11px] text-amber-600 dark:text-amber-400">
+                未选中任何板块，将不显示结果
+              </span>
+            )}
+          </div>
+        </div>
+      </FilterGroup>
+
+      {/* 重置 */}
+      <div className="flex items-center justify-between pt-1">
+        <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+          <SlidersHorizontal className="w-3 h-3" />
+          <span>筛选条件自动保存到本地，刷新后保留</span>
+        </div>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={onReset}
+          disabled={isDefault}
+          className="h-7 text-[11px] gap-1"
+        >
+          <RotateCcw className="w-3 h-3" />
+          重置默认
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 // ── Main component ─────────────────────────────────────
 
 export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symbol: string) => void }) {
@@ -519,6 +1078,12 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
   const [minPullback, setMinPullback] = useState(0);
   const [recommendedOnly, setRecommendedOnly] = useState(false);
   const [selectedConcept, setSelectedConcept] = useState<string | null>(null);
+  // 高级筛选（对齐回踩选股页 FilterPanel；筛选条件/面板展开态持久化到本地）
+  const [filters, setFilters] = useState<SpikeFilters>(() => loadSpikeFilters());
+  const [filtersExpanded, setFiltersExpanded] = useState<boolean>(() => {
+    const ui = readSpikeUiState();
+    return ui.filtersExpanded !== undefined ? Boolean(ui.filtersExpanded) : false;
+  });
   const [sortField, setSortField] = useState<SortField>("approachPct");
   const [sortAsc, setSortAsc] = useState(false);
   const [expandedSymbol, setExpandedSymbol] = useState<string | null>(null);
@@ -583,7 +1148,7 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
   useEffect(() => {
     if (isFirstRender.current) { isFirstRender.current = false; return; }
     setCurrentPage(1);
-  }, [searchTerm, kindFilter, minPullback, recommendedOnly, selectedConcept, sortField, sortAsc]);
+  }, [searchTerm, kindFilter, minPullback, recommendedOnly, selectedConcept, filters, sortField, sortAsc]);
 
   useEffect(() => {
     try { localStorage.setItem(LAST_SEARCH_KEY, searchTerm); } catch {}
@@ -593,7 +1158,24 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
     try { localStorage.setItem(LAST_PAGE_SIZE_KEY, String(pageSize)); } catch {}
   }, [pageSize]);
 
-  // ── 过滤 + 排序 ─────────────────────────────────────
+  // 筛选条件 + 面板展开态持久化
+  useEffect(() => {
+    try { localStorage.setItem(SPIKE_FILTERS_KEY, JSON.stringify(filters)); } catch {}
+  }, [filters]);
+
+  useEffect(() => {
+    writeSpikeUiState({ filtersExpanded });
+  }, [filtersExpanded]);
+
+  const isDefaultFilters = useMemo(
+    () => JSON.stringify(filters) === JSON.stringify(DEFAULT_SPIKE_FILTERS),
+    [filters]
+  );
+  const handleResetFilters = useCallback(() => {
+    setFilters({ ...DEFAULT_SPIKE_FILTERS, boardTypes: [...DEFAULT_SPIKE_FILTERS.boardTypes] });
+  }, []);
+
+  // ── 过滤 + 排序 ───────────────────────────────────────
   const filteredStocks = useMemo(() => {
     let list = result?.stocks ?? [];
     const term = searchTerm.trim().toLowerCase();
@@ -608,6 +1190,28 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
         s.concept === selectedConcept || (s.allConcepts ?? s.concepts ?? []).includes(selectedConcept)
       );
     }
+    // 高级筛选（SpikeFilterPanel）
+    if (filters.minApproachPct > 0) list = list.filter(s => s.approachPct >= filters.minApproachPct);
+    if (filters.maxDaysSinceEvent < DEFAULT_SPIKE_FILTERS.maxDaysSinceEvent) {
+      list = list.filter(s => s.daysSinceLimitUp <= filters.maxDaysSinceEvent);
+    }
+    if (filters.minSpikePct > DEFAULT_SPIKE_FILTERS.minSpikePct) {
+      list = list.filter(s => s.limitUpPct >= filters.minSpikePct);
+    }
+    if (filters.maxMarketCap > 0) list = list.filter(s => s.marketCap <= filters.maxMarketCap);
+    if (filters.minTurnover > 0) list = list.filter(s => s.turnover >= filters.minTurnover);
+    if (filters.minVolumeRatio > 0) list = list.filter(s => s.volumeRatio >= filters.minVolumeRatio);
+    if (filters.excludeST) list = list.filter(s => !s.name.includes("ST"));
+    if (filters.minPrice > 0) list = list.filter(s => s.currentPrice >= filters.minPrice);
+    if (filters.maxPrice > 0) list = list.filter(s => s.currentPrice <= filters.maxPrice);
+    if (filters.minTodayChangePct > DEFAULT_SPIKE_FILTERS.minTodayChangePct) {
+      list = list.filter(s => s.currentChangePct >= filters.minTodayChangePct);
+    }
+    if (filters.maxTodayChangePct < DEFAULT_SPIKE_FILTERS.maxTodayChangePct) {
+      list = list.filter(s => s.currentChangePct <= filters.maxTodayChangePct);
+    }
+    if (filters.boardTypes.length === 0) return [];
+    list = list.filter(s => filters.boardTypes.includes(boardTypeOf(s.symbol)));
     const dir = sortAsc ? 1 : -1;
     const val = (s: SpikeStock): number => {
       switch (sortField) {
@@ -621,7 +1225,7 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
       }
     };
     return [...list].sort((a, b) => (val(a) - val(b)) * dir);
-  }, [result, searchTerm, kindFilter, minPullback, recommendedOnly, selectedConcept, sortField, sortAsc]);
+  }, [result, searchTerm, kindFilter, minPullback, recommendedOnly, selectedConcept, filters, sortField, sortAsc]);
 
   // 热点概念在当前选股池内的命中数（全量概念归属统计，传给热点面板 chips 展示，
   // 让「期内上榜最多」等概念点击前就能看到池内有几只，避免点了才发现 0 命中）
@@ -771,6 +1375,23 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
                 {sortAsc ? <ArrowUp className="w-3.5 h-3.5" /> : <ArrowDown className="w-3.5 h-3.5" />}
               </Button>
             </div>
+            <button
+              onClick={() => setFiltersExpanded(v => !v)}
+              aria-expanded={filtersExpanded}
+              className={`flex items-center gap-1.5 h-8 px-2.5 rounded-md border text-xs font-medium transition-colors ${
+                filtersExpanded || !isDefaultFilters
+                  ? "border-primary/40 bg-primary/5 text-primary"
+                  : "border-border bg-background text-muted-foreground hover:text-foreground"
+              }`}
+              title="高级筛选：回踩进度/距事件/冲高幅度/市值/换手/量比/价格/涨跌幅/板块"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              高级筛选
+              {!isDefaultFilters && (
+                <Badge variant="secondary" className="text-[10px] py-0 px-1.5 h-4 bg-primary/10 text-primary">已调整</Badge>
+              )}
+              {filtersExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
             <div className="ml-auto flex items-center gap-2">
               <select value={pageSize} onChange={e => setPageSize(Number(e.target.value))}
                 className="h-8 text-xs rounded-md border border-border bg-background px-2" aria-label="每页条数">
@@ -781,6 +1402,22 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
               </Button>
             </div>
           </div>
+
+          {/* 高级筛选面板（复制回踩选股页，字段按冲高回落适配；条件自动保存） */}
+          <Collapsible open={filtersExpanded} onOpenChange={setFiltersExpanded}>
+            <CollapsibleContent>
+              <Card>
+                <CardContent className="p-4">
+                  <SpikeFilterPanel
+                    filters={filters}
+                    setFilters={setFilters}
+                    onReset={handleResetFilters}
+                    isDefault={isDefaultFilters}
+                  />
+                </CardContent>
+              </Card>
+            </CollapsibleContent>
+          </Collapsible>
 
           {/* 概念联动提示 */}
           {selectedConcept && (
