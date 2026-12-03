@@ -73,6 +73,8 @@ import {
 } from "lucide-react";
 import { cachedFetch, getCachedData, isCacheFresh } from "@/lib/client-cache";
 import { HotConceptsPanel } from "@/components/hot-concepts-panel";
+import { extractConceptTokens } from "@/lib/concept-tokens";
+import { classifyConcept, getConceptCategory } from "@/lib/concept-categories";
 import type { RecommendScore } from "@/lib/stock-recommend-score";
 import type { RecommendStrategyMeta, RecommendCalibrationMeta } from "@/lib/recommend-meta";
 
@@ -203,6 +205,13 @@ const SPIKE_UI_STATE_KEY = "spike-pullback-screener-ui-state";
 /** 板块类型推断：30x 创业板 / 68x 科创板 = 20%，其余主板 = 10%（北交所已在池源剔除） */
 function boardTypeOf(symbol: string): "10%" | "20%" {
   return /^(30|68)/.test(symbol) ? "20%" : "10%";
+}
+
+/** 个股参与概念筛选的概念名集合（全量概念族 allConcepts 优先，top6/首选兜底） */
+function conceptsOf(s: SpikeStock): string[] {
+  if (s.allConcepts && s.allConcepts.length > 0) return s.allConcepts;
+  if (s.concepts && s.concepts.length > 0) return s.concepts;
+  return s.concept ? [s.concept] : [];
 }
 
 /** 读取持久化筛选（与默认合并，兼容新增字段；boardTypes 数组兜底） */
@@ -1077,7 +1086,13 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
   const [kindFilter, setKindFilter] = useState<KindFilter>("all");
   const [minPullback, setMinPullback] = useState(0);
   const [recommendedOnly, setRecommendedOnly] = useState(false);
-  const [selectedConcept, setSelectedConcept] = useState<string | null>(null);
+  // 概念筛选（两种互斥模式，对齐回踩选股页）：
+  // ① 关键词模式 conceptKeyword：面板点击填入完整概念名 / 自由输入模糊词，
+  //    概念名包含匹配 + 自动分词扩展，多词空格分隔任一命中
+  // ② 归类模式 conceptCategory：面板「热点主题」大类点击（如 医药医疗），
+  //    个股任一概念归类命中即入选，比单一概念更宽的整类筛选口径
+  const [conceptKeyword, setConceptKeyword] = useState<string | null>(null);
+  const [conceptCategory, setConceptCategory] = useState<string | null>(null);
   // 高级筛选（对齐回踩选股页 FilterPanel；筛选条件/面板展开态持久化到本地）
   const [filters, setFilters] = useState<SpikeFilters>(() => loadSpikeFilters());
   const [filtersExpanded, setFiltersExpanded] = useState<boolean>(() => {
@@ -1090,6 +1105,71 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(PAGE_SIZE_DEFAULT);
   const isFirstRender = useRef(true);
+
+  const handleSelectHotConcept = useCallback((c: string | null) => {
+    setConceptKeyword(c);
+    setConceptCategory(null);
+    setCurrentPage(1);
+  }, []);
+  const handleSelectHotCategory = useCallback((id: string | null) => {
+    setConceptCategory(id);
+    setConceptKeyword(null);
+    setCurrentPage(1);
+  }, []);
+  const handleConceptKeywordChange = useCallback((v: string) => {
+    setConceptKeyword(v || null);
+    setConceptCategory(null);
+    setCurrentPage(1);
+  }, []);
+
+  // 当前激活的归类元信息（null = 未按大类筛选）
+  const conceptCategoryInfo = useMemo(
+    () => (conceptCategory ? getConceptCategory(conceptCategory) : null),
+    [conceptCategory]
+  );
+
+  // 关键词分词（空格/竖线/逗号等分隔，任一命中 OR 语义）
+  const conceptKeywords = useMemo(
+    () => (conceptKeyword ?? "").trim().split(/[\s|/、,，]+/).filter(Boolean),
+    [conceptKeyword]
+  );
+
+  // 关键词模式下的归类提示：单一关键词命中一个大类时，提示可切换为整类筛选
+  // （如输入「医疗」→ 可一键切换到「医药医疗」整类口径；其他/未知类不提示）
+  const keywordCategoryHint = useMemo(() => {
+    if (conceptKeywords.length !== 1 || conceptCategory) return null;
+    const cat = getConceptCategory(classifyConcept(conceptKeywords[0]));
+    return cat.id === "other" ? null : cat;
+  }, [conceptKeywords, conceptCategory]);
+
+  // 概念词表（候选池全部个股的全量概念族）：数据驱动分词的形态素来源
+  const conceptVocab = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of result?.stocks ?? []) {
+      conceptsOf(s).forEach(c => c && set.add(c));
+    }
+    return [...set];
+  }, [result]);
+
+  // 每个关键词的自动分词扩展（如点击「机器人执行器」→ 词根「机器人」），
+  // 全名仍是第一优先 token；命中全名或任一词根即入选
+  const conceptKeywordTokens = useMemo(
+    () =>
+      conceptKeywords.map(kw => ({
+        kw,
+        tokens: extractConceptTokens(kw, conceptVocab),
+      })),
+    [conceptKeywords, conceptVocab]
+  );
+
+  // 展示用词根列表（去重、去掉与关键词本身相同的词根）
+  const conceptTokenDisplay = useMemo(
+    () =>
+      [...new Set(conceptKeywordTokens.flatMap(x => x.tokens))].filter(
+        t => !conceptKeywords.includes(t)
+      ),
+    [conceptKeywordTokens]
+  );
 
   const cacheKey = "spike-pullback-screener";
 
@@ -1148,7 +1228,7 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
   useEffect(() => {
     if (isFirstRender.current) { isFirstRender.current = false; return; }
     setCurrentPage(1);
-  }, [searchTerm, kindFilter, minPullback, recommendedOnly, selectedConcept, filters, sortField, sortAsc]);
+  }, [searchTerm, kindFilter, minPullback, recommendedOnly, conceptKeyword, conceptCategory, filters, sortField, sortAsc]);
 
   useEffect(() => {
     try { localStorage.setItem(LAST_SEARCH_KEY, searchTerm); } catch {}
@@ -1184,11 +1264,20 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
     if (kindFilter === "surge") list = list.filter(s => !s.touchedBoard);
     if (minPullback > 0) list = list.filter(s => s.pullbackPct >= minPullback);
     if (recommendedOnly) list = list.filter(s => s.recommended);
-    if (selectedConcept) {
-      // 全量概念族优先（allConcepts）：top6 截断会漏真实归属，让热点概念筛选出 0 只
-      list = list.filter(s =>
-        s.concept === selectedConcept || (s.allConcepts ?? s.concepts ?? []).includes(selectedConcept)
-      );
+    // 概念关键词模式：概念名包含匹配 + 长词自动分词，多词空格分隔任一命中
+    //（全量概念族 allConcepts 优先参与匹配：top6 截断会漏真实归属）
+    if (conceptKeywordTokens.length > 0) {
+      list = list.filter(s => {
+        const lowerNames = conceptsOf(s).map(c => c.toLowerCase());
+        return conceptKeywordTokens.some(({ kw, tokens }) =>
+          [kw, ...tokens].some(t => lowerNames.some(n => n.includes(t.toLowerCase())))
+        );
+      });
+    }
+    // 概念归类模式：个股任一概念归类命中该大类即入选（如「医药医疗」→
+    // 中药概念/创新药/生物疫苗…整族命中，比单一概念更宽的口径）
+    if (conceptCategory) {
+      list = list.filter(s => conceptsOf(s).some(c => classifyConcept(c) === conceptCategory));
     }
     // 高级筛选（SpikeFilterPanel）
     if (filters.minApproachPct > 0) list = list.filter(s => s.approachPct >= filters.minApproachPct);
@@ -1225,7 +1314,7 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
       }
     };
     return [...list].sort((a, b) => (val(a) - val(b)) * dir);
-  }, [result, searchTerm, kindFilter, minPullback, recommendedOnly, selectedConcept, filters, sortField, sortAsc]);
+  }, [result, searchTerm, kindFilter, minPullback, recommendedOnly, conceptKeywordTokens, conceptCategory, filters, sortField, sortAsc]);
 
   // 热点概念在当前选股池内的命中数（全量概念归属统计，传给热点面板 chips 展示，
   // 让「期内上榜最多」等概念点击前就能看到池内有几只，避免点了才发现 0 命中）
@@ -1265,6 +1354,7 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
 
   const summary = result?.summary;
   const meta = result?.recommendMeta;
+  const curFilterDesc = `当前筛选：${kindFilter === "all" ? "全部" : kindFilter === "zb" ? "炸板" : "纯冲高"} · 回落≥${minPullback}%${recommendedOnly ? " · 只看荐" : ""}`;
 
   const handleHeadSort = useCallback((f: SortField) => {
     if (sortField === f) {
@@ -1419,16 +1509,110 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
             </CollapsibleContent>
           </Collapsible>
 
-          {/* 概念联动提示 */}
-          {selectedConcept && (
-            <div className="flex items-center gap-2 text-xs">
-              <span className="text-muted-foreground">概念筛选：</span>
-              <Badge variant="outline" className="gap-1 bg-orange-500/10 text-orange-600 dark:text-orange-400 border-orange-500/25">
-                {selectedConcept}
-                <button onClick={() => setSelectedConcept(null)} aria-label="取消概念筛选"><X className="w-3 h-3" /></button>
-              </Badge>
+          {/* 近 8 日热点概念（每日涨幅前八，板块共振的市况参照；点击概念可筛选下方股票，点击热点主题按大类整类筛选） */}
+          <HotConceptsPanel
+            selectedConcept={conceptKeyword}
+            onSelectConcept={handleSelectHotConcept}
+            selectedCategoryId={conceptCategory}
+            onSelectCategory={handleSelectHotCategory}
+            poolHitCounts={poolConceptHits}
+          />
+
+          {/* 概念筛选行（常驻：面板点击填入完整概念名 / 关键词模糊匹配 / 热点主题大类整类筛选） */}
+          <div
+            className={`flex items-center justify-between flex-wrap gap-2 rounded-lg border px-3 py-2 ${
+              conceptKeywords.length > 0 || conceptCategoryInfo
+                ? "border-amber-500/30 bg-amber-500/5"
+                : "border-border/50 bg-background"
+            }`}
+          >
+            <div className="flex items-center gap-2 text-xs flex-wrap min-w-0">
+              <Flame
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  conceptKeywords.length > 0 || conceptCategoryInfo ? "text-amber-500" : "text-muted-foreground/50"
+                }`}
+              />
+              <span className="text-muted-foreground shrink-0">概念筛选</span>
+              <Input
+                value={conceptKeyword ?? ""}
+                onChange={e => handleConceptKeywordChange(e.target.value)}
+                placeholder="关键词模糊匹配，如：医疗"
+                className="h-7 w-44 text-xs"
+                aria-label="概念关键词筛选"
+              />
+              <span className="text-[11px] text-muted-foreground">
+                概念名包含匹配 + 长词自动分词，多词空格分隔任一命中；点击上方热点概念快速填入，或点「热点主题」按大类整类筛选
+              </span>
             </div>
-          )}
+            {(conceptKeywords.length > 0 || conceptCategoryInfo) && (
+              <div className="flex items-center gap-2 text-xs flex-wrap">
+                {conceptCategoryInfo ? (
+                  <>
+                    <Badge
+                      variant="outline"
+                      className="bg-amber-500/10 border-amber-500/40 text-amber-600 dark:text-amber-400 gap-1.5 max-w-[260px]"
+                    >
+                      <span className={`h-2 w-2 rounded-full shrink-0 ${conceptCategoryInfo.dot}`} aria-hidden />
+                      归类「{conceptCategoryInfo.name}」
+                    </Badge>
+                    <span className="text-[11px] text-muted-foreground">
+                      整类匹配 · <span className="font-mono font-semibold text-foreground">{filteredStocks.length}</span> 只（与其他筛选条件叠加）
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Badge
+                      variant="outline"
+                      className="bg-amber-500/10 border-amber-500/40 text-amber-600 dark:text-amber-400 max-w-[220px] truncate"
+                    >
+                      {conceptKeyword}
+                    </Badge>
+                    {conceptTokenDisplay.length > 0 && (
+                      <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                        自动分词
+                        {conceptTokenDisplay.map(t => (
+                          <Badge
+                            key={t}
+                            variant="outline"
+                            className="h-5 px-1.5 text-[10px] font-normal text-muted-foreground"
+                          >
+                            {t}
+                          </Badge>
+                        ))}
+                      </span>
+                    )}
+                    {keywordCategoryHint && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-6 px-2 text-[11px] gap-1 text-muted-foreground"
+                        onClick={() => handleSelectHotCategory(keywordCategoryHint.id)}
+                        title={`「${conceptKeyword}」属于大类「${keywordCategoryHint.name}」\n切换为整类匹配（命中该大类下全部概念，口径更宽）`}
+                      >
+                        <Layers className="w-3 h-3" />
+                        按大类「{keywordCategoryHint.name}」筛选
+                      </Button>
+                    )}
+                    <span className="text-[11px] text-muted-foreground">
+                      匹配 <span className="font-mono font-semibold text-foreground">{filteredStocks.length}</span> 只（与其他筛选条件叠加）
+                    </span>
+                  </>
+                )}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7 text-xs gap-1 shrink-0"
+                  onClick={() => {
+                    if (conceptCategoryInfo) handleSelectHotCategory(null);
+                    else handleConceptKeywordChange("");
+                  }}
+                >
+                  <X className="w-3 h-3" />
+                  清除
+                </Button>
+              </div>
+            )}
+          </div>
 
           {/* 股票表格 */}
           <Card>
@@ -1461,7 +1645,11 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
                       <TableRow><TableCell colSpan={13} className="py-10 text-center text-sm text-muted-foreground"><Loader2 className="w-5 h-5 animate-spin inline mr-2" />分析中，最长约 1 分钟...</TableCell></TableRow>
                     ) : pageStocks.length === 0 ? (
                       <TableRow><TableCell colSpan={13} className="py-10 text-center text-sm text-muted-foreground">
-                        没有符合条件的冲高回落股（当前筛选：{kindFilter === "all" ? "全部" : kindFilter === "zb" ? "炸板" : "纯冲高"} · 回落≥{minPullback}%{recommendedOnly ? " · 只看荐" : ""}）
+                        {conceptCategoryInfo
+                          ? `概念归类「${conceptCategoryInfo.name}」下无符合当前条件的冲高回落股（${curFilterDesc}），可清除概念筛选或放宽其他条件`
+                          : conceptKeyword != null
+                          ? `概念关键词「${conceptKeyword}」下无符合当前条件的冲高回落股（${curFilterDesc}），可清除概念筛选或放宽其他条件`
+                          : `没有符合条件的冲高回落股（${curFilterDesc}）`}
                       </TableCell></TableRow>
                     ) : pageStocks.map(s => {
                       const expanded = expandedSymbol === s.symbol;
@@ -1522,7 +1710,7 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
                                             <span
                                               key={c}
                                               className={`max-w-[80px] truncate text-[10px] cursor-pointer hover:text-foreground ${tone[i] ?? "text-muted-foreground/35"}`}
-                                              onClick={(e) => { e.stopPropagation(); setSelectedConcept(c); }}
+                                              onClick={(e) => { e.stopPropagation(); handleSelectHotConcept(c); }}
                                               title={`按概念「${c}」筛选`}
                                             >
                                               {c}
@@ -1601,7 +1789,7 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
                                       <div className="flex flex-wrap gap-1">
                                         {s.concepts.map(c => (
                                           <Badge key={c} variant="outline" className="text-[10px] h-4 px-1 cursor-pointer hover:bg-accent"
-                                            onClick={() => setSelectedConcept(c)}>{c}</Badge>
+                                            onClick={() => handleSelectHotConcept(c)}>{c}</Badge>
                                         ))}
                                       </div>
                                     )}
@@ -1657,12 +1845,6 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
             </div>
           )}
 
-          {/* 近 8 日热点概念（联动筛选） */}
-          <HotConceptsPanel
-            selectedConcept={selectedConcept}
-            onSelectConcept={setSelectedConcept}
-            poolHitCounts={poolConceptHits}
-          />
         </>
       )}
 

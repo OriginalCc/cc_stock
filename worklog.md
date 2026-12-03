@@ -2911,3 +2911,48 @@ Work Log:
   155→136 只；刷新页面后 已调整徽章/136 只/≥5% 全部恢复（localStorage 持久化）；
   桌面/移动截图正常、console 0 错误；lint 通过
 - 涉及文件：src/components/spike-pullback-screener.tsx、worklog.md
+
+## Task 67 补充 4：冲高回落页移植概念筛选体系（关键词模糊分词 + 热点主题大类整类）
+
+**需求**：用户提出「为什么冲高回落的概念不能选择」。诊断：补充 3 只复制了数值筛选
+面板，未复制概念筛选体系——热点面板「热点主题」大类 chips 因未传 onSelectCategory
+渲染成不可点击死元素（categoryClickable=false），且无回踩选股页的常驻概念筛选行
+（关键词模糊输入/自动分词/归类切换/清除），只能单概念精确点击，体验远弱于回踩页。
+
+**实现**（对齐 limit-up-pullback-screener 概念筛选链）：
+- 两互斥模式状态：① 关键词模式 conceptKeyword（面板点击填入完整概念名/自由输入，
+  概念名包含匹配 + extractConceptTokens 长词自动分词，多词空格分隔任一命中）；
+  ② 归类模式 conceptCategory（热点主题大类点击，个股任一概念 classifyConcept 命中
+  该大类即入选，整族口径更宽）；handleSelectHotConcept/HotCategory/ConceptKeywordChange
+  三 handler（互斥切换 + 重置页码）
+- 辅助 memo：conceptCategoryInfo / conceptKeywords 分词 / keywordCategoryHint（输入词
+  归属大类时提示一键切换整类）/ conceptVocab（候选池全量概念族词表）/ conceptKeywordTokens /
+  conceptTokenDisplay
+- 筛选链：新增 conceptsOf(s)（allConcepts 全量族优先，top6/首选兜底，延续补充 2 口径），
+  关键词模式与归类模式均按全量概念族匹配（top6 截断漏归属问题不复存）
+- UI：常驻「概念筛选」行（Flame + 关键词输入框 + 分词 Badge + 按大类切换按钮 +
+  匹配 N 只 + 清除）；HotConceptsPanel 从表格底部上移至高级筛选面板下方（对齐回踩页
+  布局顺序：筛选→热点面板→概念行→表格），补传 selectedCategoryId/onSelectCategory
+  （49 个大类 chips 从死元素变为可点）+ 保留 poolHitCounts 池内命中数
+- 行内概念 chip/展开详情概念 Badge 点击改走 handleSelectHotConcept（填入关键词模式）
+- 空态文案三变体：归类「X」/关键词「X」下无符合当前条件…可清除概念筛选或放宽其他条件
+  （curFilterDesc 复用）；页码重置 deps 换为 conceptKeyword/conceptCategory
+
+**验证（agent-browser）**：
+- 布局：热点面板上移（表格上方）+ 概念输入行存在 + 49 个可点大类 chips（此前 0）
+- 归类模式：点「医药医疗」→ 归类徽章 + 整类匹配 16 只（表格同步）
+- 关键词模式：输入「医疗」→ 模糊匹配 9 只 + 提示按钮「按大类『医药医疗』筛选」，
+  点击切换 → 16 只（口径更宽，9→16）
+- 分词扩展：点每日概念「人形机器人」→ 输入填入 + 自动分词「机器人」+ 匹配 36 只
+  （旧精确匹配仅个位数，召回大幅提升）
+- 行内概念：点行内「金属回收」chip → 输入填入 + 3 只；展开详情 Badge 同链路
+- 空态：输入 gibberish → 「概念关键词「zzz不存在概念xyz」下无符合当前条件的冲高回落股
+  （当前筛选：全部 · 回落≥0%），可清除概念筛选或放宽其他条件」+ 0 行
+- 清除按钮：归类/关键词两种激活态均可清除复位（20 只恢复）
+- 干净重载 console 0 错误（编辑窗口期 HMR 的 selectedConcept ReferenceError 为陈旧报错，
+  重载后消失）；回踩选股页回归无影响（概念行/面板/表格正常）；桌面/移动截图正常；
+  lint 通过；tsc 本文件 0 错误
+- 涉及文件：src/components/spike-pullback-screener.tsx、worklog.md
+
+**环境插曲**：本轮沙箱快照回滚至 Task 63 时代（本地 HEAD 43149ef 与远端 b267234 内容
+一致仅权限位差异），已 git reset --hard origin/main 对齐（远端为准，无内容损失）。
