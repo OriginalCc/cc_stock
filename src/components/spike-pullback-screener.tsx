@@ -1083,7 +1083,8 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
   const [isFromCache, setIsFromCache] = useState(false);
 
   const [searchTerm, setSearchTerm] = useState("");
-  const [kindFilter, setKindFilter] = useState<KindFilter>("all");
+  // 类型筛选默认「炸板」（用户指定：炸板/触板回落是一期回测验证过的主力池，纯冲高按需切换）
+  const [kindFilter, setKindFilter] = useState<KindFilter>("zb");
   const [minPullback, setMinPullback] = useState(0);
   const [recommendedOnly, setRecommendedOnly] = useState(false);
   // 概念筛选（两种互斥模式，对齐回踩选股页）：

@@ -2956,3 +2956,14 @@ Work Log:
 
 **环境插曲**：本轮沙箱快照回滚至 Task 63 时代（本地 HEAD 43149ef 与远端 b267234 内容
 一致仅权限位差异），已 git reset --hard origin/main 对齐（远端为准，无内容损失）。
+
+## Task 67 补充 5：冲高回落页类型筛选默认「炸板」
+
+**需求**：用户提出「冲高回落页面默认选中炸板」。
+
+**实现**：kindFilter 初始值 "all" → "zb"（炸板/触板回落是一期回测验证过胜率的主力池，
+纯冲高按需手动切换）；kindFilter 本就不持久化到 localStorage，每次进入页面均按默认值。
+
+**验证（agent-browser）**：登录→切冲高回落→「炸板」按钮默认高亮（bg-primary），
+首页 20 行全部为炸板来源（allZb=true）；console 0 错误；lint 通过。
+- 涉及文件：src/components/spike-pullback-screener.tsx、worklog.md
