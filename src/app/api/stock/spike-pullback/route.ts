@@ -53,6 +53,14 @@ const cache = new Map<string, { data: SpikeResult; timestamp: number; ttl: numbe
 const CACHE_TTL_FULL = 10 * 60 * 1000;
 const CACHE_TTL_EMPTY = 60 * 1000;
 
+// Task 69: 历史高位双口径判定（与涨停回踩 route Task 68 同规则，双池统一口径）：
+// K 线窗口 250 交易日（≈一年），满足其一即「处于历史高位区」（前端默认排除）：
+//   ① 现价距窗口最高点回撤 ≤15%（贴近历史天价）；
+//   ② 现价较窗口最低点涨幅 ≥60%（本轮翻倍级行情仍处高位）。
+const KLINE_WINDOW = 250;
+const HIGH_ZONE_THRESHOLD_PCT = 15;
+const HIGH_ZONE_GAIN_FROM_LOW_PCT = 60;
+
 function getTodayKey(): string {
   const now = new Date();
   const china = new Date(now.toLocaleString("en-US", { timeZone: "Asia/Shanghai" }));
@@ -84,6 +92,12 @@ interface SpikeStock {
   klineSummary: KLineDay[];
   // 事件前均线结构（2=MA5>MA10>MA20 多头 1=MA10>MA20 0=其他，与涨停回踩同义）
   preTrend?: number;
+  // Task 69: 历史高位双口径判定（近一年窗口，与涨停回踩 route 同规则）
+  yearHigh?: number;              // 近一年最高价（K 线窗口内最高价）
+  yearLow?: number;               // 近一年最低价（本轮起涨前低点）
+  distFromYearHighPct?: number;   // 现价距近一年最高点回撤幅度(%)，越小越接近高位
+  gainFromYearLowPct?: number;    // 现价较近一年最低点涨幅(%)，越大行情越处高位
+  atHighZone?: boolean;           // 处于历史高位区（距高点 ≤15% 或 较低点 ≥60%）
   // 基本面（行情富化阶段填充）
   turnover: number;
   marketCap: number;
@@ -241,8 +255,10 @@ export async function GET(request: NextRequest) {
     for (let i = 0; i < candList.length; i += BATCH_SIZE) {
       if (Date.now() - startTime > TOTAL_BUDGET_MS) { budgetTruncated = true; break; }
       const batch = candList.slice(i, i + BATCH_SIZE);
-      // 40 根：事件日前需 ≥20 根算 MA5/10/20 preTrend（与涨停回踩 route 一致）
-      const klineResults = await Promise.allSettled(batch.map(s => fetchDailyKline(s.code, 40)));
+      // 40 根起步：事件日前需 ≥20 根算 MA5/10/20 preTrend（与涨停回踩 route 一致）；
+      // Task 69: 窗口扩到 250 交易日（近一年），历史高位双口径判定需要 52 周高低点。
+      // 请求次数不变（仍一股一次），多出的历史只用于 yearHigh/yearLow，klineSummary 口径不变。
+      const klineResults = await Promise.allSettled(batch.map(s => fetchDailyKline(s.code, KLINE_WINDOW)));
 
       for (let j = 0; j < batch.length; j++) {
         const cand = batch[j];
@@ -306,6 +322,14 @@ export async function GET(request: NextRequest) {
           preTrend = ma5 > ma10 && ma10 > ma20 ? 2 : ma10 > ma20 ? 1 : 0;
         }
 
+        // Task 69: 近一年最高/最低价（全窗口 high/low 口径；距高点/较低点幅度在行情富化后统一计算）
+        let yearHigh = 0;
+        let yearLow = Infinity;
+        for (const d of kline) {
+          if (d.high > yearHigh) yearHigh = d.high;
+          if (d.low > 0 && d.low < yearLow) yearLow = d.low;
+        }
+
         spikeStocks.push({
           symbol: cand.code,
           name: cand.name,
@@ -323,6 +347,8 @@ export async function GET(request: NextRequest) {
           touchedBoard: touchedBoardOf(spike, cand.code),
           klineSummary,
           preTrend,
+          yearHigh: yearHigh > 0 ? yearHigh : undefined,
+          yearLow: yearLow !== Infinity && yearLow > 0 ? yearLow : undefined,
           turnover: 0,
           marketCap: 0,
           volumeRatio: 0,
@@ -364,6 +390,24 @@ export async function GET(request: NextRequest) {
           stock.approachPct = totalRise > 0 ? Math.min((currentDrop / totalRise) * 100, 100) : 0;
           stock.pullbackPct = ((stock.limitUpClose - stock.currentPrice) / stock.limitUpClose) * 100;
         }
+      }
+    }
+
+    // Task 69: 历史高位双口径判定——行情富化后用最终现价统一计算，与涨停回踩 route 同规则。
+    // ① 距一年最高点回撤 ≤15%；② 较一年最低点涨幅 ≥60%，满足其一即高位区（前端默认排除）。
+    // 不复权口径：窗口内大比例除权时名义高低点可能失真，与池内其余指标同口径接受（已知局限）。
+    for (const stock of spikeStocks) {
+      if (stock.yearHigh && stock.yearHigh > 0) {
+        const dist = ((stock.yearHigh - stock.currentPrice) / stock.yearHigh) * 100;
+        stock.distFromYearHighPct = Math.max(0, dist);
+      }
+      if (stock.yearLow && stock.yearLow > 0) {
+        stock.gainFromYearLowPct = ((stock.currentPrice - stock.yearLow) / stock.yearLow) * 100;
+      }
+      const nearHigh = stock.distFromYearHighPct !== undefined && stock.distFromYearHighPct <= HIGH_ZONE_THRESHOLD_PCT;
+      const bigRun = stock.gainFromYearLowPct !== undefined && stock.gainFromYearLowPct >= HIGH_ZONE_GAIN_FROM_LOW_PCT;
+      if (stock.distFromYearHighPct !== undefined || stock.gainFromYearLowPct !== undefined) {
+        stock.atHighZone = nearHigh || bigRun;
       }
     }
 

@@ -107,6 +107,12 @@ interface SpikeStock {
   touchedBoard: boolean;    // true=炸板/触板回落 false=纯冲高
   klineSummary: KLineDay[];
   preTrend?: number;
+  // Task 69: 历史高位双口径判定（近一年窗口，服务端计算；与回踩选股页同规则）
+  yearHigh?: number;            // 近一年最高价
+  yearLow?: number;             // 近一年最低价（本轮起涨前低点）
+  distFromYearHighPct?: number; // 现价距近一年最高点回撤(%)，越小越接近高位
+  gainFromYearLowPct?: number;  // 现价较近一年最低点涨幅(%)，越大行情越处高位
+  atHighZone?: boolean;         // 处于历史高位区（距高点 ≤15% 或 较低点 ≥60%）
   turnover: number;
   marketCap: number;
   volumeRatio: number;
@@ -177,6 +183,7 @@ interface SpikeFilters {
   minTurnover: number;           // 最小换手率, 0-50
   minVolumeRatio: number;        // 量比下限, 0-10
   excludeST: boolean;            // 排除 ST（池源已剔除，双保险）
+  excludeHighZone: boolean;      // Task 69: 排除历史高位区个股（距高点 ≤15% 或 较低点 ≥60%）
   minPrice: number;              // 最低价, 0=不限
   maxPrice: number;              // 最高价, 0=不限
   minTodayChangePct: number;     // 今日涨跌幅下限, -20~20
@@ -192,6 +199,7 @@ const DEFAULT_SPIKE_FILTERS: SpikeFilters = {
   minTurnover: 0,
   minVolumeRatio: 0,
   excludeST: true,
+  excludeHighZone: true, // 默认排除历史高位（与回踩选股页统一规则，用户确认双页同遵）
   minPrice: 0,
   maxPrice: 0,
   minTodayChangePct: -20,
@@ -691,7 +699,8 @@ function SpikeFilterPanel({
     (filters.maxMarketCap !== DEFAULT_SPIKE_FILTERS.maxMarketCap ? 1 : 0) +
     (filters.minTurnover !== DEFAULT_SPIKE_FILTERS.minTurnover ? 1 : 0) +
     (filters.minVolumeRatio !== DEFAULT_SPIKE_FILTERS.minVolumeRatio ? 1 : 0) +
-    (filters.excludeST !== DEFAULT_SPIKE_FILTERS.excludeST ? 1 : 0);
+    (filters.excludeST !== DEFAULT_SPIKE_FILTERS.excludeST ? 1 : 0) +
+    (filters.excludeHighZone !== DEFAULT_SPIKE_FILTERS.excludeHighZone ? 1 : 0);
   const priceBoardCount =
     (filters.minPrice !== DEFAULT_SPIKE_FILTERS.minPrice ? 1 : 0) +
     (filters.maxPrice !== DEFAULT_SPIKE_FILTERS.maxPrice ? 1 : 0) +
@@ -880,7 +889,7 @@ function SpikeFilterPanel({
             </div>
           </div>
 
-          {/* 排除 ST */}
+          {/* 排除规则：ST + 历史高位（Task 69，与回踩选股页统一口径） */}
           <div className="space-y-2">
             <Label className="text-xs flex items-center gap-1.5">
               <Filter className="w-3.5 h-3.5 text-rose-500" />
@@ -895,6 +904,20 @@ function SpikeFilterPanel({
               <Label htmlFor="spike-exclude-st" className="text-xs cursor-pointer">
                 排除 ST / *ST 股票
                 <span className="text-[10px] text-muted-foreground ml-1">(池源已剔除，双保险)</span>
+              </Label>
+            </div>
+            <div className="flex items-center gap-2 h-[36px] px-3 rounded-md border border-border bg-background">
+              <Checkbox
+                id="spike-exclude-high-zone"
+                checked={filters.excludeHighZone}
+                onCheckedChange={(v) => setFilters({ ...filters, excludeHighZone: v === true })}
+              />
+              <Label
+                htmlFor="spike-exclude-high-zone"
+                className="text-xs cursor-pointer"
+                title="现价距近一年（250 交易日）最高点回撤 ≤15%，或较近一年最低点涨幅 ≥60%（本轮翻倍级行情仍处高位、获利盘沉重），任一命中即视为处于历史高位区，默认排除——高位接力风险大，回落承接结构弱"
+              >
+                排除历史高位股（距高点≤15% 或 较低点≥60%）
               </Label>
             </div>
           </div>
@@ -1292,6 +1315,9 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
     if (filters.minTurnover > 0) list = list.filter(s => s.turnover >= filters.minTurnover);
     if (filters.minVolumeRatio > 0) list = list.filter(s => s.volumeRatio >= filters.minVolumeRatio);
     if (filters.excludeST) list = list.filter(s => !s.name.includes("ST"));
+    // Task 69: 排除历史高位区个股（距一年高点 ≤15% 或 较一年低点 ≥60%，服务端预计算）
+    // atHighZone 缺省（旧缓存 / K 线不足）时不排除——无法判定则保留，避免误杀
+    if (filters.excludeHighZone) list = list.filter(s => !s.atHighZone);
     if (filters.minPrice > 0) list = list.filter(s => s.currentPrice >= filters.minPrice);
     if (filters.maxPrice > 0) list = list.filter(s => s.currentPrice <= filters.maxPrice);
     if (filters.minTodayChangePct > DEFAULT_SPIKE_FILTERS.minTodayChangePct) {
@@ -1332,13 +1358,17 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
   const pageStocks = filteredStocks.slice((page - 1) * pageSize, page * pageSize);
 
   const handleCsvExport = useCallback(() => {
-    const header = ["代码", "名称", "来源", "事件日", "冲高幅度%", "冲高点", "起冲点", "现价", "今日涨幅%", "回落深度%", "回踩进度%", "距事件日", "最大回落%", "概念", "换手%", "量比", "市值(亿)", "评分", "星级", "荐"];
+    const header = ["代码", "名称", "来源", "事件日", "冲高幅度%", "冲高点", "起冲点", "现价", "今日涨幅%", "回落深度%", "回踩进度%", "距事件日", "最大回落%", "距一年高点%", "较一年低点%", "高位区", "概念", "换手%", "量比", "市值(亿)", "评分", "星级", "荐"];
     const rows = filteredStocks.map(s => [
       s.symbol, s.name, s.touchedBoard ? "炸板" : "冲高", s.limitUpDate,
       s.limitUpPct.toFixed(2), s.limitUpClose.toFixed(2), s.preLimitUpClose.toFixed(2),
       s.currentPrice.toFixed(2), s.currentChangePct.toFixed(2),
       s.pullbackPct.toFixed(2), s.approachPct.toFixed(0), String(s.daysSinceLimitUp),
-      s.maxPullbackPct.toFixed(2), (s.allConcepts ?? s.concepts ?? []).join("|"),
+      s.maxPullbackPct.toFixed(2),
+      s.distFromYearHighPct !== undefined ? s.distFromYearHighPct.toFixed(1) : "",
+      s.gainFromYearLowPct !== undefined ? s.gainFromYearLowPct.toFixed(1) : "",
+      s.atHighZone === undefined ? "" : s.atHighZone ? "是" : "否",
+      (s.allConcepts ?? s.concepts ?? []).join("|"),
       s.turnover.toFixed(2), s.volumeRatio.toFixed(2), s.marketCap.toFixed(1),
       s.recommendScore ? s.recommendScore.total.toFixed(1) : "", s.recommendScore?.grade ?? "",
       s.recommended ? "是" : "否",
@@ -1781,6 +1811,13 @@ export function SpikePullbackScreener({ onSelectStock }: { onSelectStock?: (symb
                                       <span>事件：<b className="text-foreground">{s.limitUpDate}</b> 冲高 <b className="text-orange-600 dark:text-orange-400">+{s.limitUpPct.toFixed(1)}%</b>（{s.preLimitUpClose.toFixed(2)} → {s.limitUpClose.toFixed(2)}）</span>
                                       <span>现价 <b className="text-foreground">{s.currentPrice.toFixed(2)}</b>，距锚回落 <b className="text-foreground">{s.pullbackPct.toFixed(1)}%</b></span>
                                       <span>事件后最大回落 <b className="text-foreground">{s.maxPullbackPct.toFixed(1)}%</b>{s.maxPullbackDate && `（${s.maxPullbackDate.slice(5)}）`}</span>
+                                      {/* Task 69: 高位区双口径（距高点 ≤15% 或 较低点 ≥60% 任一命中即高位区） */}
+                                      {s.distFromYearHighPct !== undefined && (
+                                        <span>距一年高点 <b className={s.atHighZone ? "text-orange-600 dark:text-orange-400" : "text-foreground"}>-{s.distFromYearHighPct.toFixed(1)}%</b>{s.atHighZone && <span className="text-orange-600 dark:text-orange-400">（高位区）</span>}</span>
+                                      )}
+                                      {s.gainFromYearLowPct !== undefined && (
+                                        <span>较一年低点 <b className={s.atHighZone ? "text-orange-600 dark:text-orange-400" : "text-foreground"}>+{s.gainFromYearLowPct.toFixed(1)}%</b></span>
+                                      )}
                                       {typeof s.preTrend === "number" && (
                                         <span>事件前趋势：<b className="text-foreground">{s.preTrend === 2 ? "多头排列" : s.preTrend === 1 ? "MA10>MA20" : "非多头"}</b></span>
                                       )}

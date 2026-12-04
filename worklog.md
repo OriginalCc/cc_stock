@@ -3036,3 +3036,32 @@ Work Log:
 - console 0 错误；lint 通过；tsc 仅存量基线错误
 - 涉及文件：src/app/api/stock/limit-up-pullback/route.ts、
   src/components/limit-up-pullback-screener.tsx、worklog.md
+
+## Task 69：冲高回落页同步双口径历史高位排除（用户指令「回踩选股和冲高回落都要遵循这个规则」）
+
+**需求**：Task 68 补充 1 的双口径高位排除（距一年高点 ≤15% 或 较一年低点 ≥60%）从回踩选股
+页移植到冲高回落页，双池统一口径。
+
+**实现**（与 limit-up-pullback route 逐行对齐）：
+- 服务端 spike-pullback/route.ts：K 线窗口 40 → 250（KLINE_WINDOW）；SpikeStock 新增
+  yearHigh / yearLow / distFromYearHighPct / gainFromYearLowPct / atHighZone；
+  K 线循环求窗口高低点；行情富化后统一计算 atHighZone = dist≤15 || gain≥60；
+  请求次数不变（一股一次），klineSummary / preTrend / daysSince 等既有指标口径不变
+- 前端 spike-pullback-screener.tsx：
+  - SpikeFilters + DEFAULT_SPIKE_FILTERS 新增 excludeHighZone（默认 true；loadSpikeFilters
+    的 {...base, ...parsed} 合并使旧存档自动回落默认值）
+  - 筛选链 excludeST 后新增 excludeHighZone 排除（atHighZone 缺省不排除防误杀）
+  - SpikeFilterPanel 排除规则区新增勾选框「排除历史高位股（距高点≤15% 或 较低点≥60%）」
+    + basicCount 计入
+  - 行展开详情新增「距一年高点 -X%」「较一年低点 +Y%」双 span（高位区橙色标注）
+  - CSV 新增「距一年高点%」「较一年低点%」「高位区」三列
+
+**验证**：
+- API 强刷：192 只全部带 atHighZone 字段，59 只命中（冲高回落池活跃股集中，30% 命中率
+  高于回踩池的 19%，合理）；样本判定正确（000700 距高 14.6% → 口径①命中；001400 距高
+  66.1%/较低 +31.7% → 两口径均不命中）
+- 浏览器（炸板 tab 默认态）：勾选框默认 data-state=checked；默认排除 75 只 → 取消勾选
+  92 只（17 只高位股被拦）；详情双指标展示正常（非高位股无标记）
+- console 0 错误；lint 通过；tsc spike 相关 0 错误
+- 涉及文件：src/app/api/stock/spike-pullback/route.ts、
+  src/components/spike-pullback-screener.tsx、worklog.md
