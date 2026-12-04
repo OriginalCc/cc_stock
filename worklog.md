@@ -3005,3 +3005,34 @@ Work Log:
 - lint 通过；tsc 仅存量基线错误（HISTOGRAM_BINS validMins，HEAD 已存在非本次引入）
 - 涉及文件：src/app/api/stock/limit-up-pullback/route.ts、
   src/components/limit-up-pullback-screener.tsx、src/lib/pullback-pipeline.ts、worklog.md
+
+## Task 68 补充 1：高位区判定扩为双口径（修复 002148「位置很高却在列表」漏判）
+
+**需求**：用户连续两问 002348 / 002148「位置已经很高了，为什么还在选股列表」。
+
+**根因**：Task 68 首版只判「现价距一年最高点回撤 ≤15%」（贴近天价口径）。002148 北纬科技
+从 5.39 十一个交易日拉到 11.9（+121%），现价 9.39 距顶点回撤 21.9% > 15% → 不判高位。
+用户的「位置很高」指**本轮行情仍在高位**（较起涨低点 +74%、获利盘沉重），该维度未覆盖。
+002348 高乐股份同理（4.37→16.09 翻 3.7 倍，距顶回撤 51.7% 但较低点仍 +77.8%）。
+
+**阈值模拟**（现池 82 只逐股拉一年 K 线）：较低点涨幅 ≥50% 排 18 只 / ≥60% 排 14 只 /
+≥70% 排 13 只 / ≥80% 排 10 只；60% 与 70% 仅差 1 只、且 002148(+74%) 与 002348(+78%)
+均需 ≤78% 才覆盖 → 选 **60%**（两案例均命中，边界不敏感）。
+
+**实现**（双口径满足其一即高位区）：
+- 服务端 route.ts：新增 yearLow / gainFromYearLowPct 字段与 HIGH_ZONE_GAIN_FROM_LOW_PCT=60；
+  K 线循环同时求窗口最低价（low 口径）；富化后统一计算 distFromYearHighPct、
+  gainFromYearLowPct，atHighZone = dist≤15 || gain≥60
+- 前端：详情展开拆双行「距一年高点 -21.8%」+「较一年低点 +72.5%（高位区）」（橙色标注在
+  命中口径上，预计算变量规避嵌套三元）；勾选框文案/ title 更新双口径；CSV 加「较一年低点%」列
+- 附带确认：002148 于 12-04 除息 0.6 元（实时价 9.39 vs Sina 未复权 9.99，dist 21.9% vs
+  16.1%），两口径结论均不受影响；复权数据源修正为后续可选工程（注释已声明局限）
+
+**验证（agent-browser + API 强刷）**：
+- refresh=1 全池 91 只 → atHighZone 17 只（旧口径仅 1 只）：002148 ✓ / 002348 ✓ / 华是科技
+  +221% / 新华传媒 +152% / 华胜天成 +156% 等翻倍股全部命中
+- 默认勾选态搜索 002148 → 0 行（已排除）；取消勾选 → 出现；详情双指标展示正确
+- 默认状态全列表 71 只（较单口径 74 只再减 3 只高位股）
+- console 0 错误；lint 通过；tsc 仅存量基线错误
+- 涉及文件：src/app/api/stock/limit-up-pullback/route.ts、
+  src/components/limit-up-pullback-screener.tsx、worklog.md

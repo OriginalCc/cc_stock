@@ -32,10 +32,14 @@ const cache = new Map<string, { data: PullbackResult; timestamp: number; ttl: nu
 const CACHE_TTL_FULL = 10 * 60 * 1000;
 const CACHE_TTL_EMPTY = 60 * 1000;
 
-// Task 68: 历史高位判定——K 线窗口取 250 交易日（≈一年 / 52 周高点口径），
-// 现价距窗口最高点回撤 ≤15% 视为「处于历史高位区」（前端默认排除，逻辑同排除 ST）。
+// Task 68: 历史高位判定——K 线窗口取 250 交易日（≈一年 / 52 周高点口径）。
+// 双口径（满足其一即判「处于历史高位区」，前端默认排除）：
+//   ① 现价距窗口最高点回撤 ≤15%（贴近历史天价）；
+//   ② 现价较窗口最低点涨幅 ≥60%（本轮翻倍级行情仍处高位，如 5.39→11.9 回撤到 9.39 的
+//      「距高点 21% 但较低点 +74%」个股——仅口径①会漏判，Task 68 补充 1）。
 const KLINE_WINDOW = 250;
 const HIGH_ZONE_THRESHOLD_PCT = 15;
+const HIGH_ZONE_GAIN_FROM_LOW_PCT = 60;
 
 function getTodayKey(): string {
   const now = new Date();
@@ -102,8 +106,10 @@ interface PullbackStock {
   preTrend?: number;        // 涨停前均线结构：2=MA5>MA10>MA20 多头 1=MA10>MA20 0=其他（Task 40）
   // Task 68: 历史高位判定（近一年窗口，K 线窗口 250 交易日）
   yearHigh?: number;              // 近一年最高价（K 线窗口内最高价，含涨停段）
+  yearLow?: number;               // 近一年最低价（K 线窗口内最低价，本轮起涨前低点）
   distFromYearHighPct?: number;   // 现价距近一年最高点回撤幅度(%)，越小越接近高位
-  atHighZone?: boolean;           // 处于历史高位区（距一年高点 ≤15%）
+  gainFromYearLowPct?: number;    // 现价较近一年最低点涨幅(%)，越大行情越处高位
+  atHighZone?: boolean;           // 处于历史高位区（距高点 ≤15% 或 较低点 ≥60%）
   // 个股上涨概率打分（Task 61「荐」标记）：概念命中预测热点 × 回踩形态双因子
   recommendScore?: RecommendScore;
   recommended?: boolean;   // 候选池内 Top10 且总分≥9 → 「荐」
@@ -285,9 +291,13 @@ export async function GET(request: NextRequest) {
           preTrend = ma5 > ma10 && ma10 > ma20 ? 2 : ma10 > ma20 ? 1 : 0;
         }
 
-        // Task 68: 近一年最高价（全窗口取 high 口径；现价距高点幅度在行情富化后统一计算）
+        // Task 68: 近一年最高/最低价（全窗口 high/low 口径；距高点/较低点幅度在行情富化后统一计算）
         let yearHigh = 0;
-        for (const d of kline) if (d.high > yearHigh) yearHigh = d.high;
+        let yearLow = Infinity;
+        for (const d of kline) {
+          if (d.high > yearHigh) yearHigh = d.high;
+          if (d.low > 0 && d.low < yearLow) yearLow = d.low;
+        }
 
         pullbackStocks.push({
           symbol: stock.code,
@@ -306,6 +316,7 @@ export async function GET(request: NextRequest) {
           klineSummary,
           preTrend,
           yearHigh: yearHigh > 0 ? yearHigh : undefined,
+          yearLow: yearLow !== Infinity && yearLow > 0 ? yearLow : undefined,
           turnover: 0,
           marketCap: 0,
           volumeRatio: 0,
@@ -357,13 +368,23 @@ export async function GET(request: NextRequest) {
     }
 
     // Task 68: 历史高位判定——行情富化后用最终现价统一计算（富化失败则用 K 线收盘价）。
-    // 不复权口径：窗口内若有大比例除权，历史名义高点可能失真，与池内其余指标同口径接受。
+    // 双口径满足其一即高位区：① 距一年最高点回撤 ≤15%；② 较一年最低点涨幅 ≥60%
+    // （本轮翻倍级行情即便从顶点回撤 20-40%，获利盘仍沉重，属用户语境的「位置已经很高」）。
+    // 不复权口径：窗口内若有大比例除权，历史名义高点/低点可能失真，与池内其余指标同口径接受
+    // （如 002148 于 12-04 除息 0.6 元，实时价 9.39 vs Sina 未复权 9.99，两口径结论不受影响）。
     // dist 取 max(0, …)：实时价极小概率领先于 K 线高点（盘中竞速），避免出现负回撤。
     for (const stock of pullbackStocks) {
       if (stock.yearHigh && stock.yearHigh > 0) {
         const dist = ((stock.yearHigh - stock.currentPrice) / stock.yearHigh) * 100;
         stock.distFromYearHighPct = Math.max(0, dist);
-        stock.atHighZone = stock.distFromYearHighPct <= HIGH_ZONE_THRESHOLD_PCT;
+      }
+      if (stock.yearLow && stock.yearLow > 0) {
+        stock.gainFromYearLowPct = ((stock.currentPrice - stock.yearLow) / stock.yearLow) * 100;
+      }
+      const nearHigh = stock.distFromYearHighPct !== undefined && stock.distFromYearHighPct <= HIGH_ZONE_THRESHOLD_PCT;
+      const bigRun = stock.gainFromYearLowPct !== undefined && stock.gainFromYearLowPct >= HIGH_ZONE_GAIN_FROM_LOW_PCT;
+      if (stock.distFromYearHighPct !== undefined || stock.gainFromYearLowPct !== undefined) {
+        stock.atHighZone = nearHigh || bigRun;
       }
     }
 

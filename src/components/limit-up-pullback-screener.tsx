@@ -128,8 +128,10 @@ interface PullbackStock {
   preTrend?: number; // 涨停前均线结构：2=多头排列 1=中期向上 0=超跌反抽（Task 40）
   // Task 68: 历史高位判定（近一年窗口，服务端计算）
   yearHigh?: number;            // 近一年最高价
+  yearLow?: number;             // 近一年最低价（本轮起涨前低点）
   distFromYearHighPct?: number; // 现价距近一年最高点回撤(%)，越小越接近高位
-  atHighZone?: boolean;         // 处于历史高位区（距一年高点 ≤15%）
+  gainFromYearLowPct?: number;  // 现价较近一年最低点涨幅(%)，越大行情越处高位
+  atHighZone?: boolean;         // 处于历史高位区（距高点 ≤15% 或 较低点 ≥60%）
   // 个股上涨概率打分（Task 61「荐」标记）：概念命中预测热点 × 回踩形态双因子
   recommendScore?: RecommendScore;
   recommended?: boolean; // 候选池内 Top10 且总分≥9 → 「荐」
@@ -1544,9 +1546,9 @@ function FilterPanel({
               <Label
                 htmlFor="exclude-high-zone"
                 className="text-xs cursor-pointer"
-                title="现价距近一年（250 交易日）最高点回撤 ≤15% 视为处于历史高位区，默认排除——高位接力风险大，回踩支撑结构弱"
+                title="现价距近一年（250 交易日）最高点回撤 ≤15%，或较近一年最低点涨幅 ≥60%（本轮翻倍级行情仍处高位、获利盘沉重），任一命中即视为处于历史高位区，默认排除——高位接力风险大，回踩支撑结构弱"
               >
-                排除历史高位股（距一年高点 ≤15%）
+                排除历史高位股（距高点≤15% 或 较低点≥60%）
               </Label>
             </div>
           </div>
@@ -2240,6 +2242,18 @@ function ExpandedRowDetail({ stock, signal, basisDate, sectorStat }: { stock: Pu
     : extRisk.ma5Reclaimed === undefined
     ? "--"
     : extRisk.ma5Reclaimed ? "MA5 上方" : "MA5 下方";
+
+  // Task 68 补充 1: 高位区双口径展示值（距高点 ≤15%「贴近天价」/ 较低点 ≥60%「本轮翻倍行情仍在高位」）
+  const highZoneNear = stock.atHighZone === true
+    && stock.distFromYearHighPct !== undefined
+    && stock.distFromYearHighPct <= 15;
+  const highZoneBigRun = stock.atHighZone === true && !highZoneNear;
+  const distText = stock.distFromYearHighPct !== undefined
+    ? `-${stock.distFromYearHighPct.toFixed(1)}%${highZoneNear ? "（高位区）" : ""}`
+    : "--";
+  const gainText = stock.gainFromYearLowPct !== undefined
+    ? `+${stock.gainFromYearLowPct.toFixed(1)}%${highZoneBigRun ? "（高位区）" : ""}`
+    : "--";
   const structureCls = extRisk.retestHeld || extRisk.ma5Reclaimed
     ? "text-red-500"
     : extRisk.ma5Reclaimed === undefined
@@ -2257,10 +2271,9 @@ function ExpandedRowDetail({ stock, signal, basisDate, sectorStat }: { stock: Pu
     { label: "回撤幅度", value: `-${stock.pullbackPct.toFixed(1)}%`, cls: "text-red-500/80" },
     { label: "距涨停空间", value: `${extRisk.roomToHigh.toFixed(1)}%`, cls: extRisk.roomToHigh < 5 ? "text-orange-500" : extRisk.roomToHigh >= 15 ? "text-emerald-600 dark:text-emerald-400" : "text-foreground" },
     { label: "最大回撤日期", value: stock.maxPullbackDate || "--" },
-    // Task 68: 距近一年最高点回撤（≤15% = 历史高位区）
-    { label: "距一年高点", value: stock.distFromYearHighPct !== undefined
-      ? `-${stock.distFromYearHighPct.toFixed(1)}%${stock.atHighZone ? "（高位区）" : ""}`
-      : "--", cls: stock.atHighZone ? "text-orange-500" : "text-foreground" },
+    // Task 68 补充 1: 高位区双口径展示（距高点 ≤15% 或 较低点 ≥60% 任一命中即高位区，服务端 atHighZone）
+    { label: "距一年高点", value: distText, cls: stock.atHighZone ? "text-orange-500" : "text-foreground" },
+    { label: "较一年低点", value: gainText, cls: stock.atHighZone ? "text-orange-500" : "text-foreground" },
     { label: "换手率", value: stock.turnover > 0 ? `${stock.turnover.toFixed(2)}%` : "--" },
     { label: "市值", value: stock.marketCap > 0 ? formatMarketCap(stock.marketCap) : "--" },
     { label: "量比", value: stock.volumeRatio > 0 ? stock.volumeRatio.toFixed(2) : "--" },
@@ -3506,7 +3519,7 @@ export const LimitUpPullbackScreener = React.memo(function LimitUpPullbackScreen
     const headers = [
       "代码", "名称", "涨停日", "涨停涨幅%", "涨停连板", "板块", "概念", "涨停价", "起涨点",
       "当前价", "今日涨跌%", "回踩深度%", "距涨停空间%", "距涨停天数",
-      "最大回撤%", "距一年高点%", "风险评分", "质量评分", "盘前信号", "盘前评分", "机会分级", "换手率%", "市值(亿)", "量比",
+      "最大回撤%", "距一年高点%", "较一年低点%", "风险评分", "质量评分", "盘前信号", "盘前评分", "机会分级", "换手率%", "市值(亿)", "量比",
       "量能萎缩%", "起涨点失守%", "涨停前趋势", "回踩ATR", "低点量能%",
     ];
     const rows = displayedStocks.map(s => {
@@ -3528,6 +3541,7 @@ export const LimitUpPullbackScreener = React.memo(function LimitUpPullbackScreen
         s.daysSinceLimitUp,
         s.maxPullbackPct.toFixed(2),
         s.distFromYearHighPct !== undefined ? s.distFromYearHighPct.toFixed(1) : "",
+        s.gainFromYearLowPct !== undefined ? s.gainFromYearLowPct.toFixed(1) : "",
         calcRiskScore(s),
         calcQualityScore(s),
         SIGNAL_META[resolveSignal(s).type].label,
