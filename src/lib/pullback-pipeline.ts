@@ -209,11 +209,13 @@ export async function fetchDailyKline(symbol: string, datalen: number = 15): Pro
   }
 
   // 2) EM push2his fallback (raw client: multi-IP + tolerate premature close)
-  // Task 40: 回看窗口 35→60 自然日（配合主流程取 40 个交易日：涨停前 MA20/趋势需要）
+  // Task 40: 回看窗口 35→60 自然日；Task 68: 随 datalen 自适应（250 交易日 ≈ 400 自然日，
+  // 历史高位判定需要一年 K 线），保底 60 自然日兼容旧调用（datalen≤40）。
   try {
     const secid = symbol.startsWith("6") ? `1.${symbol}` : `0.${symbol}`;
     const now = new Date();
-    const begDate = new Date(now.getTime() - 60 * 24 * 60 * 60 * 1000);
+    const lookbackDays = Math.max(60, Math.ceil(datalen * 1.55) + 15);
+    const begDate = new Date(now.getTime() - lookbackDays * 24 * 60 * 60 * 1000);
     const beg = `${begDate.getFullYear()}${String(begDate.getMonth() + 1).padStart(2, "0")}${String(begDate.getDate()).padStart(2, "0")}`;
     const query = `/api/qt/stock/kline/get?secid=${secid}&klt=101&fqt=0&beg=${beg}&end=20500101&fields1=f1&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61`;
     const json = await emRawJson(

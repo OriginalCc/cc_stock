@@ -126,6 +126,10 @@ interface PullbackStock {
   concept?: string;  // 最贴切概念（= concepts[0]）
   concepts?: string[]; // 最贴切概念前 6（今日板块涨幅降序）
   preTrend?: number; // 涨停前均线结构：2=多头排列 1=中期向上 0=超跌反抽（Task 40）
+  // Task 68: 历史高位判定（近一年窗口，服务端计算）
+  yearHigh?: number;            // 近一年最高价
+  distFromYearHighPct?: number; // 现价距近一年最高点回撤(%)，越小越接近高位
+  atHighZone?: boolean;         // 处于历史高位区（距一年高点 ≤15%）
   // 个股上涨概率打分（Task 61「荐」标记）：概念命中预测热点 × 回踩形态双因子
   recommendScore?: RecommendScore;
   recommended?: boolean; // 候选池内 Top10 且总分≥9 → 「荐」
@@ -225,6 +229,7 @@ interface PullbackFilters {
   minTurnover: number;          // 最小换手率, 0-50
   minVolumeRatio: number;       // 量比下限, 0-10
   excludeST: boolean;           // 排除 ST
+  excludeHighZone: boolean;     // Task 68: 排除历史高位区个股（现价距一年高点 ≤15%）
   // New filter dimensions
   minPrice: number;             // 最低价, 0=不限
   maxPrice: number;             // 最高价, 0=不限
@@ -240,6 +245,7 @@ const DEFAULT_FILTERS: PullbackFilters = {
   minTurnover: 0,
   minVolumeRatio: 0,
   excludeST: true,
+  excludeHighZone: true, // 默认排除历史高位（用户要求：处于历史高位的也不要）
   minPrice: 0,
   maxPrice: 0,
   minTodayChangePct: -10,
@@ -1350,7 +1356,8 @@ function FilterPanel({
     (filters.maxMarketCap !== DEFAULT_FILTERS.maxMarketCap ? 1 : 0) +
     (filters.minTurnover !== DEFAULT_FILTERS.minTurnover ? 1 : 0) +
     (filters.minVolumeRatio !== DEFAULT_FILTERS.minVolumeRatio ? 1 : 0) +
-    (filters.excludeST !== DEFAULT_FILTERS.excludeST ? 1 : 0);
+    (filters.excludeST !== DEFAULT_FILTERS.excludeST ? 1 : 0) +
+    (filters.excludeHighZone !== DEFAULT_FILTERS.excludeHighZone ? 1 : 0);
   const priceBoardCount =
     (filters.minPrice !== DEFAULT_FILTERS.minPrice ? 1 : 0) +
     (filters.maxPrice !== DEFAULT_FILTERS.maxPrice ? 1 : 0) +
@@ -1512,7 +1519,7 @@ function FilterPanel({
             </div>
           </div>
 
-          {/* Exclude ST */}
+          {/* Exclude rules: ST + 历史高位（Task 68） */}
           <div className="space-y-2">
             <Label className="text-xs flex items-center gap-1.5">
               <Filter className="w-3.5 h-3.5 text-rose-500" />
@@ -1526,6 +1533,20 @@ function FilterPanel({
               />
               <Label htmlFor="exclude-st" className="text-xs cursor-pointer">
                 排除 ST / *ST 股票
+              </Label>
+            </div>
+            <div className="flex items-center gap-2 h-[36px] px-3 rounded-md border border-border bg-background">
+              <Checkbox
+                id="exclude-high-zone"
+                checked={filters.excludeHighZone}
+                onCheckedChange={(v) => setFilters({ ...filters, excludeHighZone: v === true })}
+              />
+              <Label
+                htmlFor="exclude-high-zone"
+                className="text-xs cursor-pointer"
+                title="现价距近一年（250 交易日）最高点回撤 ≤15% 视为处于历史高位区，默认排除——高位接力风险大，回踩支撑结构弱"
+              >
+                排除历史高位股（距一年高点 ≤15%）
               </Label>
             </div>
           </div>
@@ -2236,6 +2257,10 @@ function ExpandedRowDetail({ stock, signal, basisDate, sectorStat }: { stock: Pu
     { label: "回撤幅度", value: `-${stock.pullbackPct.toFixed(1)}%`, cls: "text-red-500/80" },
     { label: "距涨停空间", value: `${extRisk.roomToHigh.toFixed(1)}%`, cls: extRisk.roomToHigh < 5 ? "text-orange-500" : extRisk.roomToHigh >= 15 ? "text-emerald-600 dark:text-emerald-400" : "text-foreground" },
     { label: "最大回撤日期", value: stock.maxPullbackDate || "--" },
+    // Task 68: 距近一年最高点回撤（≤15% = 历史高位区）
+    { label: "距一年高点", value: stock.distFromYearHighPct !== undefined
+      ? `-${stock.distFromYearHighPct.toFixed(1)}%${stock.atHighZone ? "（高位区）" : ""}`
+      : "--", cls: stock.atHighZone ? "text-orange-500" : "text-foreground" },
     { label: "换手率", value: stock.turnover > 0 ? `${stock.turnover.toFixed(2)}%` : "--" },
     { label: "市值", value: stock.marketCap > 0 ? formatMarketCap(stock.marketCap) : "--" },
     { label: "量比", value: stock.volumeRatio > 0 ? stock.volumeRatio.toFixed(2) : "--" },
@@ -2711,6 +2736,11 @@ function computeSmartSuggestions(
     ? stocks.filter(s => s.name.includes("ST") || s.name.includes("*ST")).length
     : 0;
 
+  // 5. Task 68: 不排除历史高位
+  const highZoneAdded = filters.excludeHighZone
+    ? stocks.filter(s => s.atHighZone).length
+    : 0;
+
   const capLabel = newMaxCap === 0 ? "不限" : `${newMaxCap}亿`;
 
   return [
@@ -2718,6 +2748,7 @@ function computeSmartSuggestions(
     { id: "days", label: `延长距涨停天数到 ${newMaxDays} 天`, added: daysAdded, patch: { maxDaysSinceLimitUp: newMaxDays } },
     { id: "cap", label: `放宽市值上限到 ${capLabel}`, added: capAdded, patch: { maxMarketCap: newMaxCap } },
     { id: "st", label: `取消排除 ST`, added: stAdded, patch: { excludeST: false } },
+    { id: "highzone", label: `不排除历史高位`, added: highZoneAdded, patch: { excludeHighZone: false } },
   ]
     .filter(s => s.added > 0)
     .sort((a, b) => b.added - a.added)
@@ -3259,7 +3290,9 @@ export const LimitUpPullbackScreener = React.memo(function LimitUpPullbackScreen
   }, [strategyName, filters, quickTags]);
 
   const handleApplyStrategy = useCallback((s: SavedStrategy) => {
-    setFilters({ ...s.filters });
+    // Task 68: 合并 DEFAULT_FILTERS——旧存档缺新字段（如 excludeHighZone）时回落默认值，
+    // 避免恢复策略静默关闭新排除规则
+    setFilters({ ...DEFAULT_FILTERS, ...s.filters });
     setQuickTags([...s.tags]);
     setHistogramBins([]);
     setShowStrategyForm(false);
@@ -3285,6 +3318,10 @@ export const LimitUpPullbackScreener = React.memo(function LimitUpPullbackScreen
       if (s.turnover < debouncedFilters.minTurnover) return false;
       if (s.volumeRatio < debouncedFilters.minVolumeRatio) return false;
       if (debouncedFilters.excludeST && (s.name.includes("ST") || s.name.includes("*ST"))) return false;
+
+      // Task 68: 排除历史高位区个股（现价距近一年最高点 ≤15%，服务端预计算）
+      // atHighZone 缺省（旧缓存 / K 线不足）时不排除——无法判定则保留，避免误杀
+      if (debouncedFilters.excludeHighZone && s.atHighZone) return false;
 
       // New filters: price range
       if (debouncedFilters.minPrice > 0 && s.currentPrice < debouncedFilters.minPrice) return false;
@@ -3469,7 +3506,7 @@ export const LimitUpPullbackScreener = React.memo(function LimitUpPullbackScreen
     const headers = [
       "代码", "名称", "涨停日", "涨停涨幅%", "涨停连板", "板块", "概念", "涨停价", "起涨点",
       "当前价", "今日涨跌%", "回踩深度%", "距涨停空间%", "距涨停天数",
-      "最大回撤%", "风险评分", "质量评分", "盘前信号", "盘前评分", "机会分级", "换手率%", "市值(亿)", "量比",
+      "最大回撤%", "距一年高点%", "风险评分", "质量评分", "盘前信号", "盘前评分", "机会分级", "换手率%", "市值(亿)", "量比",
       "量能萎缩%", "起涨点失守%", "涨停前趋势", "回踩ATR", "低点量能%",
     ];
     const rows = displayedStocks.map(s => {
@@ -3490,6 +3527,7 @@ export const LimitUpPullbackScreener = React.memo(function LimitUpPullbackScreen
         e.roomToHigh.toFixed(1),
         s.daysSinceLimitUp,
         s.maxPullbackPct.toFixed(2),
+        s.distFromYearHighPct !== undefined ? s.distFromYearHighPct.toFixed(1) : "",
         calcRiskScore(s),
         calcQualityScore(s),
         SIGNAL_META[resolveSignal(s).type].label,
@@ -3877,7 +3915,7 @@ export const LimitUpPullbackScreener = React.memo(function LimitUpPullbackScreen
                 )}
               </div>
               <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-                <span className="hidden sm:inline">回踩≥{filters.minApproachPct}% · ≤{filters.maxDaysSinceLimitUp}天 · {filters.excludeST ? "排除ST" : "含ST"}</span>
+                <span className="hidden sm:inline">回踩≥{filters.minApproachPct}% · ≤{filters.maxDaysSinceLimitUp}天 · {filters.excludeST ? "排除ST" : "含ST"}{filters.excludeHighZone ? " · 排除高位" : " · 含高位"}</span>
                 {filtersExpanded
                   ? <ChevronUp className="w-4 h-4" />
                   : <ChevronDown className="w-4 h-4" />}

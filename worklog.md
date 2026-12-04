@@ -2967,3 +2967,41 @@ Work Log:
 **验证（agent-browser）**：登录→切冲高回落→「炸板」按钮默认高亮（bg-primary），
 首页 20 行全部为炸板来源（allZb=true）；console 0 错误；lint 通过。
 - 涉及文件：src/components/spike-pullback-screener.tsx、worklog.md
+
+## Task 68：回踩选股排除「历史高位」个股
+
+**需求**：用户提出「回踩选股里面，如果股票处于历史高位的也不要」——涨停后回踩但整体价格
+仍处一年高位区的股票（高位接力、支撑结构弱）默认不入结果。
+
+**口径设计**：K 线窗口 40 → 250 交易日（近一年 / 52 周高点口径）；
+现价距窗口最高价（high 口径）回撤 ≤15% 判为「处于历史高位区」。
+- 距高点 = (yearHigh - 现价) / yearHigh × 100，富化后在服务端统一计算（实时价竞速取 max(0,…))
+- 不复权口径与池内其余指标一致，窗口内大比例除权个股可能失真（已在注释声明）
+- 窗口扩大不影响既有指标：daysSinceLimitUp / preTrend / maxPullback / klineSummary 全部按
+  涨停日定位切片，与窗口头部无关；回传前端的 klineSummary 口径不变
+- EM 兜底 K 线回看窗口改自适应（max(60, datalen×1.55+15) 自然日），保底兼容旧调用
+
+**实现**：
+- 服务端 route.ts：PullbackStock 新增 yearHigh / distFromYearHighPct / atHighZone 三字段；
+  KLINE_WINDOW=250、HIGH_ZONE_THRESHOLD_PCT=15；行情富化后统一计算 atHighZone
+- 前端 limit-up-pullback-screener.tsx：
+  - PullbackFilters 新增 excludeHighZone（默认 true，对齐 excludeST；DEFAULT_FILTERS 全链
+    自动兼容：预设 spread / 重置 / isDefaultFilters / 计数徽章）
+  - 筛选链：excludeHighZone && s.atHighZone → 排除；atHighZone 缺省（旧缓存）不排除防误杀
+  - 排除规则区新增勾选框「排除历史高位股（距一年高点 ≤15%）」+ title 提示
+  - 顶栏摘要「· 排除高位/含高位」、智能建议新增「不排除历史高位」宽松项
+  - 详情展开新增「距一年高点 -X%（高位区）」行（高位区橙色）
+  - CSV 新增「距一年高点%」列；策略恢复合并 DEFAULT_FILTERS（旧存档缺新字段回落默认）
+- fetchDailyKline 调用点仅改回踩页（250），冲高回落/盘前信号调用点不受影响
+
+**验证（agent-browser）**：
+- 新数据 91 只全部带 atHighZone 字段；样本 601599 yearHigh 5.88 / 距高点 40.3% → false
+- 默认勾选态：74 只 · 摘要「排除ST · 排除高位」；勾选框默认 checked ✓
+- 闭环：回踩阈值归零时 含高位 86 只 → 勾选排除 85 只，差的 1 只=博腾股份 300363
+  （距一年高点 -12.8% 高位区）；恢复回踩≥30 后博腾被 approachPct 23.9% 挡住 → 两种
+  勾选态同为 74 只（自洽）
+- 详情展开博腾股份：「距一年高点 | -12.8%（高位区）」✓
+- console 0 错误；移动端（390px）排除规则区两勾选框堆叠正常；桌面摘要行/直方图正常
+- lint 通过；tsc 仅存量基线错误（HISTOGRAM_BINS validMins，HEAD 已存在非本次引入）
+- 涉及文件：src/app/api/stock/limit-up-pullback/route.ts、
+  src/components/limit-up-pullback-screener.tsx、src/lib/pullback-pipeline.ts、worklog.md

@@ -32,6 +32,11 @@ const cache = new Map<string, { data: PullbackResult; timestamp: number; ttl: nu
 const CACHE_TTL_FULL = 10 * 60 * 1000;
 const CACHE_TTL_EMPTY = 60 * 1000;
 
+// Task 68: 历史高位判定——K 线窗口取 250 交易日（≈一年 / 52 周高点口径），
+// 现价距窗口最高点回撤 ≤15% 视为「处于历史高位区」（前端默认排除，逻辑同排除 ST）。
+const KLINE_WINDOW = 250;
+const HIGH_ZONE_THRESHOLD_PCT = 15;
+
 function getTodayKey(): string {
   const now = new Date();
   const china = new Date(now.toLocaleString("en-US", { timeZone: "Asia/Shanghai" }));
@@ -95,6 +100,10 @@ interface PullbackStock {
   concept?: string;         // 最贴切概念（slist 概念族，动量最强，= concepts[0]）
   concepts?: string[];      // 最贴切概念前 3（按今日板块涨幅降序，风格标签已剔除）
   preTrend?: number;        // 涨停前均线结构：2=MA5>MA10>MA20 多头 1=MA10>MA20 0=其他（Task 40）
+  // Task 68: 历史高位判定（近一年窗口，K 线窗口 250 交易日）
+  yearHigh?: number;              // 近一年最高价（K 线窗口内最高价，含涨停段）
+  distFromYearHighPct?: number;   // 现价距近一年最高点回撤幅度(%)，越小越接近高位
+  atHighZone?: boolean;           // 处于历史高位区（距一年高点 ≤15%）
   // 个股上涨概率打分（Task 61「荐」标记）：概念命中预测热点 × 回踩形态双因子
   recommendScore?: RecommendScore;
   recommended?: boolean;   // 候选池内 Top10 且总分≥9 → 「荐」
@@ -186,9 +195,11 @@ export async function GET(request: NextRequest) {
     for (let i = 0; i < candList.length; i += BATCH_SIZE) {
       if (Date.now() - startTime > TOTAL_BUDGET_MS) break;
       const batch = candList.slice(i, i + BATCH_SIZE);
-      // Task 40: 40 个交易日（原 15）——涨停日往前需 ≥20 根 K 线计算 MA5/MA10/MA20 趋势结构
+      // Task 40: 涨停日往前需 ≥20 根 K 线计算 MA5/MA10/MA20 趋势结构；
+      // Task 68: 窗口扩到 250 交易日（近一年），提供历史高位判定所需的 52 周高点数据。
+      // 请求次数不变（仍一股一次），多出的历史只用于 yearHigh，回传前端的 klineSummary 口径不变。
       const klineResults = await Promise.allSettled(
-        batch.map(s => fetchDailyKline(s.code, 40))
+        batch.map(s => fetchDailyKline(s.code, KLINE_WINDOW))
       );
 
       for (let j = 0; j < batch.length; j++) {
@@ -274,6 +285,10 @@ export async function GET(request: NextRequest) {
           preTrend = ma5 > ma10 && ma10 > ma20 ? 2 : ma10 > ma20 ? 1 : 0;
         }
 
+        // Task 68: 近一年最高价（全窗口取 high 口径；现价距高点幅度在行情富化后统一计算）
+        let yearHigh = 0;
+        for (const d of kline) if (d.high > yearHigh) yearHigh = d.high;
+
         pullbackStocks.push({
           symbol: stock.code,
           name: stock.name,
@@ -290,6 +305,7 @@ export async function GET(request: NextRequest) {
           maxPullbackDate,
           klineSummary,
           preTrend,
+          yearHigh: yearHigh > 0 ? yearHigh : undefined,
           turnover: 0,
           marketCap: 0,
           volumeRatio: 0,
@@ -337,6 +353,17 @@ export async function GET(request: NextRequest) {
           stock.approachPct = totalRise > 0 ? Math.min((currentDrop / totalRise) * 100, 100) : 0;
           stock.pullbackPct = ((stock.limitUpClose - stock.currentPrice) / stock.limitUpClose) * 100;
         }
+      }
+    }
+
+    // Task 68: 历史高位判定——行情富化后用最终现价统一计算（富化失败则用 K 线收盘价）。
+    // 不复权口径：窗口内若有大比例除权，历史名义高点可能失真，与池内其余指标同口径接受。
+    // dist 取 max(0, …)：实时价极小概率领先于 K 线高点（盘中竞速），避免出现负回撤。
+    for (const stock of pullbackStocks) {
+      if (stock.yearHigh && stock.yearHigh > 0) {
+        const dist = ((stock.yearHigh - stock.currentPrice) / stock.yearHigh) * 100;
+        stock.distFromYearHighPct = Math.max(0, dist);
+        stock.atHighZone = stock.distFromYearHighPct <= HIGH_ZONE_THRESHOLD_PCT;
       }
     }
 
